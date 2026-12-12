@@ -91,7 +91,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `attachments/` | files embedded in the PDF |
 | `scans_cleaned.pdf` | only for scanned PDFs: cleaned pages with a searchable text layer |
 
-A sample run on the PDFs in `Doc/` is in `output/2026-12-12_23-32-33/`.
+`output/` is created by each run and is not part of the repository.
 
 ## Code layout
 

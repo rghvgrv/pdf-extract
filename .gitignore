@@ -2,6 +2,5 @@
 __pycache__/
 *.pyc
 
-# keep one sample run, ignore the rest
-output/*
-!output/2026-12-12_23-32-33/
+# run results: created by every run, never committed
+output/
