@@ -1,6 +1,16 @@
 # Pipeline flowchart
 
-`process_pdf()` runs seven steps per PDF. Each step is logged with its time and result, and saved under `processing.steps` in `document.json`.
+`pipeline.process_pdf()` runs seven steps per PDF. Each step is logged with its time and result, and saved under `processing.steps` in `document.json`.
+
+| Step | Module(s) in `pdf_extract/` |
+|---|---|
+| 1. Parse | `scans.py`, `models.py`, `facts.py` |
+| 2. Clean text | `watermarks.py`, `cleanup.py` |
+| 3. Tables | `tables/` (`extract.py` -> `read.py` -> `lines.py`, `words.py`, `grid.py`, `meaning.py`; `output.py`, `merge.py`, `recover.py`) |
+| 4. Images + charts | `images.py`, `charts.py`, `signatures.py`, `llm.py` |
+| 5. Markdown + contacts | `markdown.py`, `facts.py` |
+| 6. Analysis | `analysis.py`, `llm.py`, `prompts.py` |
+| 7. Accuracy | `accuracy.py` |
 
 ## Overall flow
 

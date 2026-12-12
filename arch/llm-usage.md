@@ -42,12 +42,12 @@ All calls use `num_ctx = 8192` (`LLM_CONTEXT_TOKENS`): **no single call can go a
 
 Ollama does not fail when a prompt is too long: it silently cuts it. So the text is budgeted before each call.
 
-- **Token estimate** (`token_estimate()`): Qwen's tokenizer makes every digit, and most non-ASCII characters (✓, €, ²), a token of its own. Estimate = digits + non-ASCII + other characters / 3.0. Measured on `table_structures_test.pdf`, this was **within 1 %** of Ollama's own count (22,782 estimated vs 22,745 counted). The old rule of "3.5 characters per token" was off by 2.5x on table-heavy text, which cut 3 of 3 prompts and made the model answer "type: unknown".
-- **Padding removed** (`llm_text()`): padded markdown table cells (`|    345 |`) are collapsed before sending, because spaces cost tokens and carry no meaning.
-- **Page groups** (`group_pages()`): pages are packed into groups of <= 6,092 estimated tokens. A page larger than that is split at paragraphs.
+- **Token estimate** (`text.token_estimate()`): Qwen's tokenizer makes every digit, and most non-ASCII characters (✓, €, ²), a token of its own. Estimate = digits + non-ASCII + other characters / 3.0. Measured on `table_structures_test.pdf`, this was **within 1 %** of Ollama's own count (22,782 estimated vs 22,745 counted). The old rule of "3.5 characters per token" was off by 2.5x on table-heavy text, which cut 3 of 3 prompts and made the model answer "type: unknown".
+- **Padding removed** (`markdown.llm_text()`): padded markdown table cells (`|    345 |`) are collapsed before sending, because spaces cost tokens and carry no meaning.
+- **Page groups** (`analysis.group_pages()`): pages are packed into groups of <= 6,092 estimated tokens. A page larger than that is split at paragraphs.
 - **Calls per document**:
   - text <= 6,092 tokens, or `--fast`: **1 call**
-  - longer: **1 call per page group + 1 final call**. The final call sees the outline, PDF properties / logos / bookmarks, the part summaries (up to 35 % of the budget) and the start of the text, trimmed to fit by `fit_tokens()`.
+  - longer: **1 call per page group + 1 final call**. The final call sees the outline, PDF properties / logos / bookmarks, the part summaries (up to 35 % of the budget) and the start of the text, trimmed to fit by `text.fit_tokens()`.
 - If a prompt still comes out larger than planned, the run logs `prompt larger than planned, its end may be cut`.
 
 ## Maximum tokens per document
