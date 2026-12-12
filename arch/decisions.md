@@ -93,7 +93,7 @@ Solid arrows: chosen. Dotted arrows: considered and rejected.
 | **Ollama + qwen2.5:7b / qwen2.5vl:7b** | local | one installer, `ollama pull` | free, CPU time | **chosen** |
 | llama.cpp | local | build / binaries, model files by hand | free | more setup |
 | vLLM | local | Linux + GPU | free | no CPU / Windows |
-| Claude / GPT APIs | data leaves | API key | per token | breaks R2 |
+| Cloud LLM APIs (GPT, Gemini...) | data leaves | API key | per token | breaks R2 |
 
 Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model can be swapped in.
 
