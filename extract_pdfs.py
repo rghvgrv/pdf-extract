@@ -1,5 +1,5 @@
 """
-pdf_extract.py - accurate PDF extraction: text, OCR, tables, images, charts
+extract_pdfs.py - accurate PDF extraction: text, OCR, tables, images, charts
 ==========================================================================
 
 For each PDF:
@@ -54,15 +54,15 @@ Output per PDF, in output/<date-time>/<name>/:
                         with the OCR text layer (searchable, selectable)
 
 Usage:
-    python pdf_extract.py                        # every PDF in ./input
-    python pdf_extract.py report.pdf             # one file
-    python pdf_extract.py D:\\docs -r             # a folder and its sub-folders
-    python pdf_extract.py scan.pdf --lang de     # German (OCR language)
-    python pdf_extract.py a.pdf --no-vision      # no image descriptions / chart data
-    python pdf_extract.py a.pdf --no-llm         # no summary / key facts
-    python pdf_extract.py scan.pdf --scan-ocr docling   # Docling's OCR for scans
-    python pdf_extract.py a.pdf --table-llm always      # ask the LLM about every table
-    python pdf_extract.py a.pdf --table-llm off         # tables by rules only
+    python extract_pdfs.py                       # every PDF in ./Doc (next to this script)
+    python extract_pdfs.py report.pdf             # one file
+    python extract_pdfs.py D:\\docs -r             # a folder and its sub-folders
+    python extract_pdfs.py scan.pdf --lang de     # German (OCR language)
+    python extract_pdfs.py a.pdf --no-vision      # no image descriptions / chart data
+    python extract_pdfs.py a.pdf --no-llm         # no summary / key facts
+    python extract_pdfs.py scan.pdf --scan-ocr docling   # Docling's OCR for scans
+    python extract_pdfs.py a.pdf --table-llm always      # ask the LLM about every table
+    python extract_pdfs.py a.pdf --table-llm off         # tables by rules only
 
 Install:
     pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-headless
@@ -98,10 +98,16 @@ from docling_core.types.doc import (ContentLayer, DocItemLabel, PictureItem, Tab
 # CONFIG - every tunable value in one place
 # ======================================================================
 
-INPUT_FOLDER = Path(r"D:\PythonProjects\PDF_Extract\Doc\table_structures_test.pdf")
-OUTPUT_ROOT = Path("output")
+# default input / output: next to this script, so the project runs from any folder or machine
+HERE = Path(__file__).resolve().parent
+INPUT_FOLDER = HERE / "Doc"
+OUTPUT_ROOT = HERE / "output"
 # PaddleOCR language code: en, de, fr, es, it...
 DEFAULT_LANGUAGE = "en"
+# oneDNN (MKL-DNN) CPU acceleration in PaddleOCR. Off: PaddlePaddle 3.x with the new
+# PIR executor fails on it ("ConvertPirAttribute2RuntimeAttribute not support").
+# Slower on CPU but correct; turn on only with a Paddle build where it works.
+PADDLE_ONEDNN = False
 
 # ---- Ollama models ----
 TEXT_MODEL = "qwen2.5:7b"
@@ -111,9 +117,14 @@ LLM_CONTEXT_TOKENS = 8192
 LLM_ANSWER_TOKENS = 1500
 VISION_ANSWER_TOKENS = 2000       # chart data can be long
 LLM_TEMPERATURE = 0               # same input -> same output
-CHARS_PER_TOKEN = 3.5             # pessimistic, so numbers / non-English text fit
-MAX_PROMPT_CHARS = int(
-    (LLM_CONTEXT_TOKENS - LLM_ANSWER_TOKENS - 300) * CHARS_PER_TOKEN)
+# Token estimate for qwen2.5 (see token_estimate): every digit and non-ASCII character
+# is one token, other text CHARS_PER_TOKEN characters per token. Measured within 1% on
+# table-heavy documents; a plain character count was off by 2.5x and Ollama silently
+# cuts a prompt that overflows the context.
+CHARS_PER_TOKEN = 3.0
+PROMPT_TEMPLATE_TOKENS = 600      # instructions + JSON schema around the text
+# document text per text-model call: 6,092 tokens
+MAX_PROMPT_TOKENS = LLM_CONTEXT_TOKENS - LLM_ANSWER_TOKENS - PROMPT_TEMPLATE_TOKENS
 
 # ---- Docling ----
 IMAGE_SCALE = 2.0                 # 144 dpi picture crops
@@ -433,7 +444,8 @@ class Models:
                 lang = self.settings.language
                 try:   # 3.x; our own clean-up straightens pages, so no unwarping
                     self._ocr = PaddleOCR(lang=lang, use_doc_orientation_classify=False,
-                                          use_doc_unwarping=False, use_textline_orientation=True)
+                                          use_doc_unwarping=False, use_textline_orientation=True,
+                                          enable_mkldnn=PADDLE_ONEDNN)
                 except Exception:
                     try:
                         self._ocr = PaddleOCR(
@@ -512,6 +524,20 @@ def strip_markdown(md):
     text = text.replace("|", " ")
     text = re.sub(r"[*_`]{1,3}", "", text)
     return re.sub(r"\\([\\`*_{}\[\]()#+\-.!|])", r"\1", text)
+
+
+def token_estimate(text):
+    """Tokens of text for qwen2.5: its tokenizer splits every digit, and most
+    non-ASCII characters, into a token of their own."""
+    heavy = len(re.findall(r"\d|[^\x00-\x7f]", text))
+    return heavy + (len(text) - heavy) / CHARS_PER_TOKEN
+
+
+def fit_tokens(text, budget):
+    """The longest start of text whose token estimate fits the budget."""
+    while text and token_estimate(text) > budget:
+        text = text[: int(len(text) * budget / token_estimate(text) * 0.98)]
+    return text
 
 
 def split_text(text, max_chars):
@@ -2617,6 +2643,7 @@ def ask_table_meaning(page, grid, run):
                         options={"temperature": 0, "num_ctx": LLM_CONTEXT_TOKENS, "num_predict": 300})
     except Exception as ex:
         return None, f"no answer from {TABLE_LLM_MODEL}: {type(ex).__name__}: {ex}"
+    count_usage("tables", response)
     reply = parse_json_reply(response.message.content)
     if not isinstance(reply, dict) or "error" in reply:
         return None, "the model did not return valid JSON"
@@ -3444,6 +3471,16 @@ def decode_codes(path):
     return values
 
 
+LLM_USAGE = {}   # tokens per use of the models (analysis / pictures / tables), reset for every PDF
+
+
+def count_usage(use, response):
+    u = LLM_USAGE.setdefault(use, {"calls": 0, "input": 0, "output": 0})
+    u["calls"] += 1
+    u["input"] += getattr(response, "prompt_eval_count", 0) or 0
+    u["output"] += getattr(response, "eval_count", 0) or 0
+
+
 def parse_json_reply(content):
     content = (content or "").strip()
     try:
@@ -3470,6 +3507,7 @@ def ask_vision(image, hint):
                    "images": [buffer.getvalue()]}],
         options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
                  "num_predict": VISION_ANSWER_TOKENS})
+    count_usage("pictures", response)
     data = parse_json_reply(response.message.content)
     return data if isinstance(data, dict) else {"error": "unexpected reply", "raw": str(data)}
 
@@ -4370,6 +4408,7 @@ def join_pages(pages):
 
 def llm_text(md):
     md = re.sub(r"<!-- page (\d+) -->", r"[Page \1]", md)
+    md = re.sub(r"[ \t]{2,}", " ", md)     # padded table cells cost tokens, carry nothing
     return re.sub(r"<!--.*?-->", "", md, flags=re.S)
 
 
@@ -4386,11 +4425,12 @@ def ask_llm_json(prompt, run):
     except Exception as ex:
         run.error(f"LLM call failed ({TEXT_MODEL}): {ex} - is Ollama running?")
         return {"error": str(ex)}, 0, 0
+    count_usage("analysis", r)
     tin, tout = getattr(r, "prompt_eval_count", 0) or 0, getattr(
         r, "eval_count", 0) or 0
     if tin + LLM_ANSWER_TOKENS > LLM_CONTEXT_TOKENS:
         run.warn(
-            "prompt larger than planned, its end may be cut - lower CHARS_PER_TOKEN")
+            "prompt larger than planned, its end may be cut - lower CHARS_PER_TOKEN")   # ponytail: estimate, not the tokenizer
     data = parse_json_reply(r.message.content)
     if not isinstance(data, dict):
         data = {"error": "unexpected reply", "raw": str(data)}
@@ -4399,16 +4439,18 @@ def ask_llm_json(prompt, run):
     return data, tin, tout
 
 
-def group_pages(page_texts, max_chars):
+def group_pages(page_texts, max_tokens):
     parts, pages, current = [], [], ""
     for page, text in page_texts:
-        if len(text) > max_chars:
+        tokens = token_estimate(text)
+        if tokens > max_tokens:
             if current.strip():
                 parts.append((pages, current))
                 pages, current = [], ""
+            max_chars = int(len(text) * max_tokens / tokens * 0.9)   # density varies inside a page
             parts += [([page], piece) for piece in split_text(text, max_chars)]
             continue
-        if current and len(current) + len(text) + 2 > max_chars:
+        if current and token_estimate(current) + tokens + 1 > max_tokens:
             parts.append((pages, current))
             pages, current = [], ""
         current += text + "\n\n"
@@ -4448,7 +4490,8 @@ def analyse(pages_md, entries, facts, settings, run):
                   for n, md in sorted(pages_md.items())]
     full_text = "\n\n".join(t for _, t in page_texts)
     outline = "\n".join(ln for ln in full_text.splitlines()
-                        if ln.startswith("#"))[: MAX_PROMPT_CHARS // 7]
+                        if ln.startswith("#"))
+    outline = fit_tokens(outline, MAX_PROMPT_TOKENS // 7)
     context = [f"{k}: {facts['properties'][k]}" for k in ("title", "author", "subject", "keywords")
                if facts["properties"].get(k)]
     context += [f"logo (page {e['page']}): {(e['ocrText'] or e['description'])[:200]}"
@@ -4457,7 +4500,7 @@ def analyse(pages_md, entries, facts, settings, run):
     context += [
         f"bookmark: {'  ' * (o['level'] - 1)}{o['title']}" for o in facts["outline"]][:40]
 
-    parts = group_pages(page_texts, MAX_PROMPT_CHARS)
+    parts = group_pages(page_texts, MAX_PROMPT_TOKENS)
     replies, summaries, tin, tout = [], [], 0, 0
     if len(parts) > 1 and settings.full_analysis:
         for i, (pages, text) in enumerate(parts, 1):
@@ -4473,13 +4516,13 @@ def analyse(pages_md, entries, facts, settings, run):
     header = [f"DOCUMENT OUTLINE:\n{outline}"] if outline else []
     if context:
         header.append("PDF PROPERTIES / LOGOS / BOOKMARKS:\n" +
-                      "\n".join(context)[: MAX_PROMPT_CHARS // 10])
+                      fit_tokens("\n".join(context), MAX_PROMPT_TOKENS // 10))
     if summaries:
-        header.append("PART SUMMARIES (the whole document, in order):\n" + "\n".join(
+        header.append("PART SUMMARIES (the whole document, in order):\n" + fit_tokens("\n".join(
             f"- pages {s['pages']}: {s['summary']}" for s in summaries if s["summary"]
-        )[: int(MAX_PROMPT_CHARS * 0.35)])
+        ), int(MAX_PROMPT_TOKENS * 0.35)))
     header = "\n\n".join(header) + "\n\nDOCUMENT TEXT (start):\n"
-    sample = header + full_text[: max(0, MAX_PROMPT_CHARS - len(header))]
+    sample = fit_tokens(header + full_text, MAX_PROMPT_TOKENS)
     analysis, a, b = ask_llm_json(
         ANALYSIS_PROMPT.replace("<<TEXT>>", sample), run)
     analysis["keyFacts"] = merge_facts(replies + [analysis])
@@ -4546,15 +4589,16 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
     if analysis.get("keyFacts"):
         plain = normalize_text(strip_markdown(markdown))
         plain_alnum = alnum(plain)
-        def has(v):
-            return re.search(rf"(?<![\w.]){re.escape(v)}(?![\w.])", plain) is not None
+        def has(v):   # "-$3,226.40" matches "(3,226.40)": sign and currency are the model's formatting
+            return any(re.search(rf"(?<![\w.]){re.escape(x)}(?![\w.])", plain)
+                       for x in {v, v.lstrip("-−+$€£¥ ")} if x)
         for f in analysis["keyFacts"]:
             value = normalize_text(f["value"])
-            parts = [p.strip() for p in value.split(",") if p.strip()]
+            parts = [p.strip() for p in re.split(r"[,;]\s+", value) if p.strip()]   # "4,812.07" stays whole
             f["foundInText"] = value in plain or \
                 (len(alnum(f["value"])) >= 3 and alnum(
                     f["value"]) in plain_alnum) or \
-                (len(parts) > 2 and all(has(p) for p in parts))  # a list of a table column's values
+                (len(parts) > 1 and all(has(p) for p in parts))  # a list of a table column's values
         missing = [f for f in analysis["keyFacts"] if not f["foundInText"]]
         facts_found = round(
             (1 - len(missing) / len(analysis["keyFacts"])) * 100, 2)
@@ -4597,6 +4641,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
     run = Run(f"{label}{pdf_path.name}")
     paths = make_paths(run_dir, pdf_path)
     started = time.time()
+    LLM_USAGE.clear()
 
     # ---------------- 1. PARSE ----------------
     with run.step("1/7 PARSE (scans cleaned + Docling)") as notes:
@@ -4850,7 +4895,9 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
         "processing": {
             "processedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
             "timeSeconds": round(time.time() - started, 2), "steps": run.steps,
-            "tokens": {"input": tokens_in, "output": tokens_out},
+            "tokens": {"input": sum(u["input"] for u in LLM_USAGE.values()),
+                       "output": sum(u["output"] for u in LLM_USAGE.values()),
+                       "byUse": dict(LLM_USAGE)},
             "settings": {**asdict(settings), "doclingOcrUsed": do_ocr},
             "models": {"text": TEXT_MODEL if settings.llm else None,
                        "vision": VISION_MODEL if settings.vision else None,

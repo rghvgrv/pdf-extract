@@ -58,7 +58,7 @@ uv run python extract_pdfs.py D:\docs -r                  # a folder and its sub
 uv run python extract_pdfs.py report.pdf --no-llm --no-vision   # fast, no Ollama
 ```
 
-With no argument, the script reads `INPUT_FOLDER` (set near the top of `extract_pdfs.py`).
+With no argument, the script reads every PDF in `Doc/` next to the script, and writes to `output/` next to the script, from whatever folder you run it in (`INPUT_FOLDER` / `OUTPUT_ROOT` at the top of `extract_pdfs.py`).
 
 | Option | Meaning |
 |---|---|
@@ -93,6 +93,10 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 
 A sample run on the PDFs in `Doc/` is in `output/2026-12-12_23-32-33/`.
 
+## Architecture
+
+See [`arch/`](arch/README.md): the pipeline [flowchart](arch/flowchart.md), [why each library was chosen](arch/decisions.md), and [where the LLM is used and how many tokens it can consume](arch/llm-usage.md).
+
 ## Results on the test PDFs
 
 | PDF | Tables | Table accuracy | Text kept | Charts |
@@ -114,5 +118,5 @@ uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/
 
 - Donut, exploded and 3D charts, gradient / pattern-filled bars and bar charts without a value axis are not read from the drawing; they fall back to the vision model.
 - Raster charts and picture descriptions need Ollama with enough free memory.
-- Scanned PDFs depend on PaddleOCR; some PaddlePaddle CPU builds fail with `ConvertPirAttribute2RuntimeAttribute not support` (oneDNN).
+- PaddleOCR runs with oneDNN off (`PADDLE_ONEDNN = False`): PaddlePaddle 3.x fails with it on CPU (`ConvertPirAttribute2RuntimeAttribute not support`). OCR is correct but slower; switch it on only with a Paddle build where it works.
 - Table rules are tuned on the test PDFs above; check the `quality.toCheck` list and the text-kept score for new layouts.

@@ -252,7 +252,17 @@ def test_vector_charts():
     assert len(got) == 5
 
 
+def test_llm_budget():
+    """Number-heavy table text is split so no text-model call overflows the context."""
+    rows = "\n".join(f"| {i} | {i * 1234.56:,.2f} | \u2713 |" for i in range(3000))
+    parts = X.group_pages([(1, rows), (2, "word " * 5000), (3, "short page")], X.MAX_PROMPT_TOKENS)
+    assert len(parts) > 3 and all(X.token_estimate(t) <= X.MAX_PROMPT_TOKENS for _, t in parts)
+    assert X.token_estimate("12345") == 5
+    assert X.token_estimate(X.fit_tokens(rows, 1000)) <= 1000
+
+
 if __name__ == "__main__":
+    test_llm_budget()
     test_vector_charts()
     test_embedded_page()
     test_tables()
