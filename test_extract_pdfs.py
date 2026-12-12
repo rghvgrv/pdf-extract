@@ -1,0 +1,262 @@
+"""Regression check against Doc/sample-tables.pdf (no Docling, no LLM: fast).
+
+    .venv\\Scripts\\python.exe test_extract_pdfs.py
+"""
+import math
+from pathlib import Path
+
+import pymupdf
+from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
+
+import extract_pdfs as X
+
+PDF = Path(__file__).parent / "Doc" / "sample-tables.pdf"
+
+
+def ruled_tables(pdf):
+    """{(page, n-th ruled table on the page): read_table result}, the way extract_tables reads them."""
+    wm = X.detect_watermarks(pdf)
+    out = {}
+    for page in pdf:
+        n = page.number + 1
+        segs = X.collect_segments(page)
+        info = {"segs": segs, "fills": X.page_fills(page),
+                "ruled": [c for c in X._components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]}
+        ctx = {"wm": wm, "run": None, "settings": None, "page": lambda _, i=info: i, "llm_down": False}
+        boxes = list(pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h), max(x for x, *_ in v),
+                                    max(y for y, *_ in h)) for h, v in info["ruled"])
+        for k, box in enumerate(sorted(boxes, key=lambda r: r.y0)):
+            out[(n, k)] = X.read_table(page, n, box + (-1, -1, 1, 1), ctx)
+    return out
+
+
+def test_tables():
+    with pymupdf.open(PDF) as pdf:
+        t = ruled_tables(pdf)
+
+    # Table 2: one header row ("Expenditure" spans the two label columns), first data row kept,
+    # superscript footnote references marked, the notes under the table found
+    assert t[(1, 1)]["columns"][2:] == ["2009/10", "2010/11 [1]"], t[(1, 1)]["columns"]
+    assert t[(1, 1)]["rows"][0] == ["Policy functions", "Financial", "22.5", "30.57"]
+    assert t[(1, 1)]["rows"][1][1] == "Information [2]"
+    with pymupdf.open(PDF) as pdf:
+        notes = X.table_footnotes(pdf[0], t[(1, 1)]["grid"]["bbox"], None, X.page_fills(pdf[0]))
+    assert notes == ["(1) Provisional total as of publication date.",
+                     "(2) Costs associated with on-going information programmes.",
+                     "(3) From the management accounts, net of recoveries, including interest charges."], notes
+    # Table 3 (no notes under it, the next caption follows)
+    with pymupdf.open(PDF) as pdf:
+        assert X.table_footnotes(pdf[0], t[(1, 2)]["grid"]["bbox"], None, []) == []
+    # Table 5: header row of years kept apart (short cell borders), section rows -> Group column
+    assert t[(2, 1)]["columns"] == ["Group", "Column 1", "2010", "2009", "2008"], t[(2, 1)]["columns"]
+    assert t[(2, 1)]["rows"][0][:2] == ["Non-current assets", "Property"]
+    # Table 6: year rows ("2010" across the table) are group headings
+    assert t[(2, 2)]["rows"][0][:2] == ["2010", "Average"], t[(2, 2)]["rows"][0]
+    # Table 11: ActualText glitch ("TotalotalTotalincome") read from the glyphs, header row found
+    assert ["Income", "Total income", "265,000", "230,000"] in t[(4, 1)]["rows"]
+    assert t[(4, 1)]["columns"][2:] == ["2011", "2010 restated"]
+    # Table 13: Wingdings ballot marks
+    assert t[(5, 1)]["rows"][0] == ["Are you a UK citizen?", "☒", "✓", "☒"], t[(5, 1)]["rows"][0]
+    # Table 14: the cell's own bottom border is not an underline -> one header row
+    assert t[(5, 2)]["columns"] == ["Question", "Respondent A", "Respondent B", "Respondent C"]
+    assert len(t[(5, 2)]["rows"]) == 3
+    # Table 12: real two-level header still found
+    assert t[(5, 0)]["columns"] == ["Name", "2008 / Yes", "2008 / No", "2009 / Yes", "2009 / No"]
+
+
+def test_caption_split_across_pages():
+    doc = DoclingDocument(name="t")
+    for n in (1, 2):
+        doc.add_page(page_no=n, size=Size(width=600, height=800))
+
+    def prov(page, cs):
+        return ProvenanceItem(page_no=page, charspan=cs,
+                              bbox=BoundingBox(l=90, t=700, r=400, b=690, coord_origin=CoordOrigin.BOTTOMLEFT))
+    a, b = "Table 6: first table", "Table 7: second table"
+    item = doc.add_text(DocItemLabel.TEXT, f"{a} {b}", prov=prov(1, (0, len(a))))
+    item.prov.append(prov(2, (len(a) + 1, len(a) + 1 + len(b))))
+    X.fix_table_captions(doc, [])
+    texts = [(i.text, [p.page_no for p in i.prov]) for i in doc.texts]
+    assert texts == [(a, [1]), (b, [2])], texts
+
+
+def test_continuation_needs_same_caption():
+    base = {"followsId": 1, "itemId": 1, "layout": {"layout": "grid", "headerRows": 1}, "columns": ["a", "b"]}
+    assert not X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 16: y"})
+    assert X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 15: x (continued)"})
+    assert X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": ""})
+
+
+def test_table_chunks():
+    big = {"page": 3, "pageEnd": 4, "caption": "Table 9: rainfall", "columns": ["Year", "mm"],
+           "rows": [[str(1900 + i), "x" * 50] for i in range(100)], "footnotes": ["(1) estimated"],
+           "confidence": "high"}
+    chunks = X.table_chunks([big], "a.pdf")
+    assert len(chunks) > 1
+    assert all(len(c["text"]) <= X.TABLE_CHUNK_CHARS for c in chunks), [len(c["text"]) for c in chunks]
+    assert sum(c["metadata"]["rows"] for c in chunks) == 100
+    for c in chunks:      # every part stands alone: caption, source, header, notes
+        assert c["text"].startswith("Table 9: rainfall\n(table from a.pdf, page 3-4) - part ")
+        assert "| Year | mm |" in c["text"] and c["text"].endswith("Notes:\n(1) estimated")
+    small = X.table_chunks([{**big, "rows": big["rows"][:3], "footnotes": []}], "a.pdf")
+    assert [c["id"] for c in small] == ["a.pdf#table-1"] and "part" not in small[0]["text"]
+
+
+def test_embedded_page():
+    """Doc/embedded-images-tables.pdf: a vector chart's data, a picture of a chart
+    left alone, and a table whose minus signs and "cm²" are glyphs of their own."""
+    page = pymupdf.open(PDF.parent / "embedded-images-tables.pdf")[0]
+    c = X.vector_chart(page, pymupdf.Rect(105, 478, 355, 616))            # Fig. 5
+    assert c["columns"] == ["Concentration (g)", "C/0"], c["columns"]
+    assert c["rows"] == [["2.00", "2.78"], ["4.00", "4.75"], ["6.00", "6.84"], ["8.00", "8.77"],
+                         ["10.00", "10.56"]], c["rows"]
+    assert X.vector_chart(page, pymupdf.Rect(111, 67, 351, 228)) is None   # Fig. 4 is a raster image
+    segs = X.collect_segments(page)
+    info = {"segs": segs, "fills": X.page_fills(page), "ruled": []}
+    ctx = {"wm": None, "run": None, "settings": None, "page": lambda _: info, "llm_down": False}
+    t = X.read_table(page, 1, pymupdf.Rect(40, 280, 440, 375), ctx)
+    assert t["columns"][4] == "icorr (A/cm²)" and len(t["columns"]) == 7, t["columns"]
+    assert [r[3] for r in t["rows"]][:2] == ["−0.9393", "−0.8276"], t["rows"]
+
+
+# ---- a page of vector charts with known data, drawn the way chart tools export them
+GREY, BLUE, ORANGE, GREEN, RED = (0.3, 0.3, 0.3), (0.27, 0.45, 0.77), (0.93, 0.49, 0.19), (0.44, 0.68, 0.28), (0.8, 0.2, 0.2)
+
+
+def text(page, x, y, s, size=8, align="left"):
+    w = pymupdf.get_text_length(s, fontsize=size)
+    x = x - w / 2 if align == "center" else x - w if align == "right" else x
+    page.insert_text((x, y), s, fontsize=size)
+
+
+def legend(page, x, y, items):
+    for name, col in items:
+        page.draw_rect(pymupdf.Rect(x, y - 6, x + 6, y), color=None, fill=col)
+        text(page, x + 9, y, name)
+        y += 12
+
+
+def vbar(page, x0, y0, cats, series, vmax, step, stacked=False, title=""):
+    """Vertical bars: plot from x0,y0 (top-left) 220 x 120."""
+    w, h = 220, 120
+    base = y0 + h
+    for k in range(0, vmax + 1, step):                       # value axis + grid
+        y = base - h * k / vmax
+        page.draw_line((x0, y), (x0 + w, y), color=(0.85, 0.85, 0.85), width=0.4)
+        text(page, x0 - 4, y + 3, str(k), align="right")
+    page.draw_line((x0, base), (x0 + w, base), color=GREY, width=0.8)
+    slot = w / len(cats)
+    for i, c in enumerate(cats):
+        cx = x0 + slot * (i + 0.5)
+        text(page, cx, base + 11, c, align="center")
+        bottom = base
+        for j, (name, col, vals) in enumerate(series):
+            bh = h * vals[i] / vmax
+            if stacked:
+                r = pymupdf.Rect(cx - 12, bottom - bh, cx + 12, bottom)
+                bottom -= bh
+            else:
+                bw = 0.7 * slot / len(series)
+                bx = cx - 0.35 * slot + j * bw
+                r = pymupdf.Rect(bx, base - bh, bx + bw - 1, base)
+            page.draw_rect(r, color=None, fill=col)
+    text(page, x0 + w / 2, base + 24, title, align="center")
+    legend(page, x0 + w + 12, y0 + 20, [(n, c) for n, c, _ in series])
+
+
+def hbar(page, x0, y0, cats, vals, vmax, step, col):
+    w, h = 220, 100
+    slot = h / len(cats)
+    for k in range(0, vmax + 1, step):
+        x = x0 + w * k / vmax
+        page.draw_line((x, y0), (x, y0 + h), color=(0.85, 0.85, 0.85), width=0.4)
+        text(page, x, y0 + h + 11, str(k), align="center")
+    page.draw_line((x0, y0), (x0, y0 + h), color=GREY, width=0.8)
+    for i, (c, v) in enumerate(zip(cats, vals)):
+        cy = y0 + slot * (i + 0.5)
+        text(page, x0 - 4, cy + 3, c, align="right")
+        page.draw_rect(pymupdf.Rect(x0, cy - 0.3 * slot, x0 + w * v / vmax, cy + 0.3 * slot), color=None, fill=col)
+
+
+def wedge(page, cx, cy, r, a0, a1, col):
+    """A pie slice from screen angle a0 to a1 (degrees, clockwise), as chart tools draw it:
+    a line from the centre, Bezier arcs of at most 90 degrees, a line back."""
+    pt = lambda a: pymupdf.Point(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+    sh = page.new_shape()
+    sh.draw_line((cx, cy), pt(a0))
+    a = a0
+    while a < a1 - 1e-9:
+        b = min(a + 90, a1)
+        k = 4 / 3 * math.tan(math.radians(b - a) / 4) * r
+        p0, p3 = pt(a), pt(b)
+        ra, rb = math.radians(a), math.radians(b)
+        sh.draw_bezier(p0, p0 + (-k * math.sin(ra), k * math.cos(ra)), p3 - (-k * math.sin(rb), k * math.cos(rb)), p3)
+        a = b
+    sh.draw_line(pt(a1), (cx, cy))
+    sh.finish(color=(1, 1, 1), fill=col, width=0.8, closePath=True)
+    sh.commit()
+
+
+def pie(page, cx, cy, r, parts, labels_inside=True, legend_at=None):
+    total = sum(v for _, _, v in parts)
+    angle = -90.0                                   # 12 o'clock, then clockwise
+    for name, col, v in parts:
+        sweep = 360 * v / total
+        wedge(page, cx, cy, r, angle, angle + sweep, col)
+        mid = math.radians(angle + sweep / 2)
+        if labels_inside:
+            text(page, cx + 0.6 * r * math.cos(mid), cy + 0.6 * r * math.sin(mid) + 3, f"{100 * v / total:.0f}%",
+                 align="center")
+        else:                                       # name labels outside
+            text(page, cx + 1.3 * r * math.cos(mid), cy + 1.3 * r * math.sin(mid) + 3, name, align="center")
+        angle += sweep
+    if legend_at:
+        legend(page, *legend_at, [(n, c) for n, c, _ in parts])
+
+
+def build():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    text(page, 40, 40, "Figure 1. Revenue by quarter", 10)
+    vbar(page, 70, 60, ["Q1", "Q2", "Q3", "Q4"],
+         [("North", BLUE, [40, 55, 70, 65]), ("South", ORANGE, [30, 45, 35, 80])], 100, 20, title="Quarter")
+    text(page, 40, 250, "Figure 2. Units by product (stacked)", 10)
+    vbar(page, 70, 270, ["Alpha", "Beta", "Gamma"],
+         [("Online", GREEN, [20, 35, 15]), ("Retail", BLUE, [30, 10, 25])], 60, 10, stacked=True)
+    text(page, 40, 460, "Figure 3. Tickets by team", 10)
+    hbar(page, 120, 475, ["Support", "Billing", "Sales", "Ops"], [120, 75, 40, 95], 150, 25, RED)
+    text(page, 360, 460, "Figure 4. Market share", 10)
+    pie(page, 430, 540, 50, [("Acme", BLUE, 45), ("Globex", ORANGE, 30), ("Initech", GREEN, 15), ("Other", RED, 10)],
+        legend_at=(500, 510))
+    text(page, 360, 650, "Figure 5. Waste stream", 10)
+    pie(page, 440, 720, 40, [("Landfill", GREY, 50), ("Recycling", GREEN, 35), ("Compost", ORANGE, 15)],
+        labels_inside=False)
+    return doc
+
+
+def test_vector_charts():
+    """Bars (grouped, stacked, horizontal) and pies read from the drawing, exact."""
+    page = build()[0]
+    got = {c["title"]: (c["chartType"], c["columns"], c["rows"])
+           for box in [(60, 50, 300, 200), (60, 260, 300, 400), (110, 470, 300, 560), (370, 480, 490, 600),
+                       (390, 670, 490, 770)] for c in X.vector_charts(page, pymupdf.Rect(box))}
+    assert got["Figure 1. Revenue by quarter"] == ("bar", ["Quarter", "North", "South"], [
+        ["Q1", "40.0", "30.0"], ["Q2", "55.0", "45.0"], ["Q3", "70.0", "35.0"], ["Q4", "65.0", "80.0"]]), got
+    assert got["Figure 2. Units by product (stacked)"] == ("stacked_bar", ["Category", "Online", "Retail"], [
+        ["Alpha", "20.0", "30.0"], ["Beta", "35.0", "10.0"], ["Gamma", "15.0", "25.0"]])
+    assert got["Figure 3. Tickets by team"][2] == [["Support", "120.0"], ["Billing", "75.0"], ["Sales", "40.0"],
+                                                   ["Ops", "95.0"]]
+    assert got["Figure 4. Market share"] == ("pie", ["Category", "Share (%)", "Printed value"], [
+        ["Acme", "45.0", "45%"], ["Globex", "30.0", "30%"], ["Initech", "15.0", "15%"], ["Other", "10.0", "10%"]])
+    assert got["Figure 5. Waste stream"][2] == [["Landfill", "50.0"], ["Recycling", "35.0"], ["Compost", "15.0"]]
+    assert len(got) == 5
+
+
+if __name__ == "__main__":
+    test_vector_charts()
+    test_embedded_page()
+    test_tables()
+    test_table_chunks()
+    test_caption_split_across_pages()
+    test_continuation_needs_same_caption()
+    print("all checks passed")

@@ -1,0 +1,118 @@
+# PDF Extract
+
+Accurate, local PDF extraction: text, tables, charts, images and a short analysis, written as Markdown, JSON, CSV and RAG-ready chunks.
+
+Built on [Docling](https://github.com/docling-project/docling) (layout and reading order), [PyMuPDF](https://pymupdf.readthedocs.io/) (the PDF's own words, lines and drawings), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (scanned pages and pictures) and [Ollama](https://ollama.com/) (optional local LLMs: `qwen2.5:7b` for analysis, `qwen2.5vl:7b` for pictures). Everything runs on your machine.
+
+## Features
+
+- **Text**: reading order (multi-column too), page headers / footers / page numbers moved out of the body, text watermarks removed, paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
+- **Tables**: every value comes from the PDF's own text, not from OCR or a model.
+  - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows.
+  - Tables Docling misses are recovered from ruling lines or from column-aligned text.
+  - Two tables side by side are split; tables continuing on the next page are merged.
+  - Captions, footnotes and notes kept; superscripts (`cm²`, footnote markers) and math-font minus signs handled.
+  - Doubtful tables are flagged for review.
+- **Charts drawn as vectors**: data read straight from the drawing, exact to the axis.
+  - Line and scatter charts (linear and log axes).
+  - Bar charts: grouped, stacked and horizontal.
+  - Pie charts: shares from slice areas, names from the legend or slice labels, printed values kept.
+  - Several charts inside one picture are separated and titled.
+- **Pictures**: saved and classified; PaddleOCR text; description and chart data from the vision model (raster charts); QR / barcodes decoded.
+- **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer.
+- **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
+- **Accuracy report**: share of the PDF's words found in the output per page, OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
+
+## Requirements
+
+- Python 3.10+
+- [uv](https://docs.astral.sh/uv/) (or pip)
+- Optional: [Ollama](https://ollama.com/) with the two models below, for the summary, key facts, picture descriptions and raster-chart data. Needs about 6 to 10 GB of free RAM. Without it, use `--no-llm --no-vision`: text, tables and vector charts are the same.
+
+## Install
+
+```bash
+git clone https://github.com/rghvgrv/pdf-extract.git
+cd pdf-extract
+uv sync                      # creates .venv with all dependencies
+
+# optional, for the LLM features
+ollama pull qwen2.5:7b
+ollama pull qwen2.5vl:7b
+```
+
+With pip instead of uv:
+
+```bash
+pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-headless
+```
+
+Docling downloads its models on the first run (internet needed once).
+
+## Usage
+
+```bash
+uv run python extract_pdfs.py report.pdf                  # one file
+uv run python extract_pdfs.py Doc                         # every PDF in a folder
+uv run python extract_pdfs.py D:\docs -r                  # a folder and its sub-folders
+uv run python extract_pdfs.py report.pdf --no-llm --no-vision   # fast, no Ollama
+```
+
+With no argument, the script reads `INPUT_FOLDER` (set near the top of `extract_pdfs.py`).
+
+| Option | Meaning |
+|---|---|
+| `-r`, `--recursive` | also search sub-folders |
+| `--lang de` | OCR language (`en`, `de`, `fr`, ...) |
+| `--no-llm` | no summary / key facts |
+| `--no-vision` | no picture descriptions / raster-chart data |
+| `--table-llm auto\|always\|off` | when the vision model may help decide a table's header / title / wrapped rows |
+| `--no-ocr` | no PaddleOCR on pictures |
+| `--scan-ocr paddle\|docling` | OCR engine for scanned pages |
+| `--no-scan-cleanup` | give scans to Docling as they are |
+| `--docling-ocr auto\|on\|off` | Docling page OCR (auto = only PDFs with scanned pages) |
+| `--fast` | analyse only the first part of long documents |
+
+All tunable values (models, thresholds, chunk size...) are in the `CONFIG` section at the top of `extract_pdfs.py`.
+
+## Output
+
+One folder per PDF in `output/<date-time>/Doc_<name>/`:
+
+| File | Content |
+|---|---|
+| `document.md` | the whole document as Markdown, tables and chart data in place |
+| `document.json` | everything: file facts, analysis, tables, images, charts, watermarks, headers / footers, quality report, links, form fields |
+| `analysis.json` | the LLM analysis on its own |
+| `table_chunks.jsonl` | one RAG chunk per table and per chart (long tables split by rows, header repeated): caption, page, markdown, notes |
+| `tables/` | `table_N.csv` + `table_N.json` |
+| `charts/` | `chart_N.csv` + `chart_N.json` |
+| `images/` | `image_N.png` |
+| `attachments/` | files embedded in the PDF |
+| `scans_cleaned.pdf` | only for scanned PDFs: cleaned pages with a searchable text layer |
+
+A sample run on the PDFs in `Doc/` is in `output/2026-12-12_23-32-33/`.
+
+## Results on the test PDFs
+
+| PDF | Tables | Table accuracy | Text kept | Charts |
+|---|---|---|---|---|
+| `Doc/table_structures_test.pdf` (11 pages, 23 table layouts) | 23 / 23 | 23 / 23 structurally correct, 99.76 % of table words | 99.98 % | - |
+| `Doc/sample-tables.pdf` (11 pages) | 29 | all high confidence | 100 % | no false charts |
+| `Doc/embedded-images-tables.pdf` (1 page) | 1 / 1 | 42 / 42 cells exact | 99.60 % | vector chart exact; raster chart needs the vision model |
+
+## Tests
+
+```bash
+uv run python test_extract_pdfs.py                                   # regression checks, prints "all checks passed"
+uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
+```
+
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, and a generated page of bar / stacked / horizontal / pie charts. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+
+## Known limits
+
+- Donut, exploded and 3D charts, gradient / pattern-filled bars and bar charts without a value axis are not read from the drawing; they fall back to the vision model.
+- Raster charts and picture descriptions need Ollama with enough free memory.
+- Scanned PDFs depend on PaddleOCR; some PaddlePaddle CPU builds fail with `ConvertPirAttribute2RuntimeAttribute not support` (oneDNN).
+- Table rules are tuned on the test PDFs above; check the `quality.toCheck` list and the text-kept score for new layouts.
