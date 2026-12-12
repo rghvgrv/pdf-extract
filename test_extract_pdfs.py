@@ -8,25 +8,35 @@ from pathlib import Path
 import pymupdf
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
 
-import extract_pdfs as X
+from pdf_extract.analysis import group_pages
+from pdf_extract.charts import vector_chart, vector_charts
+from pdf_extract.cleanup import fix_table_captions
+from pdf_extract.config import MAX_PROMPT_TOKENS
+from pdf_extract.tables.lines import _components, collect_segments, page_fills
+from pdf_extract.tables.merge import continues_on
+from pdf_extract.tables.output import TABLE_CHUNK_CHARS, table_chunks
+from pdf_extract.tables.read import read_table
+from pdf_extract.tables.recover import table_footnotes
+from pdf_extract.text import fit_tokens, token_estimate
+from pdf_extract.watermarks import detect_watermarks
 
 PDF = Path(__file__).parent / "Doc" / "sample-tables.pdf"
 
 
 def ruled_tables(pdf):
     """{(page, n-th ruled table on the page): read_table result}, the way extract_tables reads them."""
-    wm = X.detect_watermarks(pdf)
+    wm = detect_watermarks(pdf)
     out = {}
     for page in pdf:
         n = page.number + 1
-        segs = X.collect_segments(page)
-        info = {"segs": segs, "fills": X.page_fills(page),
-                "ruled": [c for c in X._components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]}
+        segs = collect_segments(page)
+        info = {"segs": segs, "fills": page_fills(page),
+                "ruled": [c for c in _components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]}
         ctx = {"wm": wm, "run": None, "settings": None, "page": lambda _, i=info: i, "llm_down": False}
         boxes = list(pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h), max(x for x, *_ in v),
                                     max(y for y, *_ in h)) for h, v in info["ruled"])
         for k, box in enumerate(sorted(boxes, key=lambda r: r.y0)):
-            out[(n, k)] = X.read_table(page, n, box + (-1, -1, 1, 1), ctx)
+            out[(n, k)] = read_table(page, n, box + (-1, -1, 1, 1), ctx)
     return out
 
 
@@ -40,13 +50,13 @@ def test_tables():
     assert t[(1, 1)]["rows"][0] == ["Policy functions", "Financial", "22.5", "30.57"]
     assert t[(1, 1)]["rows"][1][1] == "Information [2]"
     with pymupdf.open(PDF) as pdf:
-        notes = X.table_footnotes(pdf[0], t[(1, 1)]["grid"]["bbox"], None, X.page_fills(pdf[0]))
+        notes = table_footnotes(pdf[0], t[(1, 1)]["grid"]["bbox"], None, page_fills(pdf[0]))
     assert notes == ["(1) Provisional total as of publication date.",
                      "(2) Costs associated with on-going information programmes.",
                      "(3) From the management accounts, net of recoveries, including interest charges."], notes
     # Table 3 (no notes under it, the next caption follows)
     with pymupdf.open(PDF) as pdf:
-        assert X.table_footnotes(pdf[0], t[(1, 2)]["grid"]["bbox"], None, []) == []
+        assert table_footnotes(pdf[0], t[(1, 2)]["grid"]["bbox"], None, []) == []
     # Table 5: header row of years kept apart (short cell borders), section rows -> Group column
     assert t[(2, 1)]["columns"] == ["Group", "Column 1", "2010", "2009", "2008"], t[(2, 1)]["columns"]
     assert t[(2, 1)]["rows"][0][:2] == ["Non-current assets", "Property"]
@@ -75,30 +85,30 @@ def test_caption_split_across_pages():
     a, b = "Table 6: first table", "Table 7: second table"
     item = doc.add_text(DocItemLabel.TEXT, f"{a} {b}", prov=prov(1, (0, len(a))))
     item.prov.append(prov(2, (len(a) + 1, len(a) + 1 + len(b))))
-    X.fix_table_captions(doc, [])
+    fix_table_captions(doc, [])
     texts = [(i.text, [p.page_no for p in i.prov]) for i in doc.texts]
     assert texts == [(a, [1]), (b, [2])], texts
 
 
 def test_continuation_needs_same_caption():
     base = {"followsId": 1, "itemId": 1, "layout": {"layout": "grid", "headerRows": 1}, "columns": ["a", "b"]}
-    assert not X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 16: y"})
-    assert X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 15: x (continued)"})
-    assert X.continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": ""})
+    assert not continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 16: y"})
+    assert continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": "Table 15: x (continued)"})
+    assert continues_on({**base, "caption": "Table 15: x"}, {**base, "caption": ""})
 
 
 def test_table_chunks():
     big = {"page": 3, "pageEnd": 4, "caption": "Table 9: rainfall", "columns": ["Year", "mm"],
            "rows": [[str(1900 + i), "x" * 50] for i in range(100)], "footnotes": ["(1) estimated"],
            "confidence": "high"}
-    chunks = X.table_chunks([big], "a.pdf")
+    chunks = table_chunks([big], "a.pdf")
     assert len(chunks) > 1
-    assert all(len(c["text"]) <= X.TABLE_CHUNK_CHARS for c in chunks), [len(c["text"]) for c in chunks]
+    assert all(len(c["text"]) <= TABLE_CHUNK_CHARS for c in chunks), [len(c["text"]) for c in chunks]
     assert sum(c["metadata"]["rows"] for c in chunks) == 100
     for c in chunks:      # every part stands alone: caption, source, header, notes
         assert c["text"].startswith("Table 9: rainfall\n(table from a.pdf, page 3-4) - part ")
         assert "| Year | mm |" in c["text"] and c["text"].endswith("Notes:\n(1) estimated")
-    small = X.table_chunks([{**big, "rows": big["rows"][:3], "footnotes": []}], "a.pdf")
+    small = table_chunks([{**big, "rows": big["rows"][:3], "footnotes": []}], "a.pdf")
     assert [c["id"] for c in small] == ["a.pdf#table-1"] and "part" not in small[0]["text"]
 
 
@@ -106,15 +116,15 @@ def test_embedded_page():
     """Doc/embedded-images-tables.pdf: a vector chart's data, a picture of a chart
     left alone, and a table whose minus signs and "cm²" are glyphs of their own."""
     page = pymupdf.open(PDF.parent / "embedded-images-tables.pdf")[0]
-    c = X.vector_chart(page, pymupdf.Rect(105, 478, 355, 616))            # Fig. 5
+    c = vector_chart(page, pymupdf.Rect(105, 478, 355, 616))            # Fig. 5
     assert c["columns"] == ["Concentration (g)", "C/0"], c["columns"]
     assert c["rows"] == [["2.00", "2.78"], ["4.00", "4.75"], ["6.00", "6.84"], ["8.00", "8.77"],
                          ["10.00", "10.56"]], c["rows"]
-    assert X.vector_chart(page, pymupdf.Rect(111, 67, 351, 228)) is None   # Fig. 4 is a raster image
-    segs = X.collect_segments(page)
-    info = {"segs": segs, "fills": X.page_fills(page), "ruled": []}
+    assert vector_chart(page, pymupdf.Rect(111, 67, 351, 228)) is None   # Fig. 4 is a raster image
+    segs = collect_segments(page)
+    info = {"segs": segs, "fills": page_fills(page), "ruled": []}
     ctx = {"wm": None, "run": None, "settings": None, "page": lambda _: info, "llm_down": False}
-    t = X.read_table(page, 1, pymupdf.Rect(40, 280, 440, 375), ctx)
+    t = read_table(page, 1, pymupdf.Rect(40, 280, 440, 375), ctx)
     assert t["columns"][4] == "icorr (A/cm²)" and len(t["columns"]) == 7, t["columns"]
     assert [r[3] for r in t["rows"]][:2] == ["−0.9393", "−0.8276"], t["rows"]
 
@@ -239,7 +249,7 @@ def test_vector_charts():
     page = build()[0]
     got = {c["title"]: (c["chartType"], c["columns"], c["rows"])
            for box in [(60, 50, 300, 200), (60, 260, 300, 400), (110, 470, 300, 560), (370, 480, 490, 600),
-                       (390, 670, 490, 770)] for c in X.vector_charts(page, pymupdf.Rect(box))}
+                       (390, 670, 490, 770)] for c in vector_charts(page, pymupdf.Rect(box))}
     assert got["Figure 1. Revenue by quarter"] == ("bar", ["Quarter", "North", "South"], [
         ["Q1", "40.0", "30.0"], ["Q2", "55.0", "45.0"], ["Q3", "70.0", "35.0"], ["Q4", "65.0", "80.0"]]), got
     assert got["Figure 2. Units by product (stacked)"] == ("stacked_bar", ["Category", "Online", "Retail"], [
@@ -255,10 +265,10 @@ def test_vector_charts():
 def test_llm_budget():
     """Number-heavy table text is split so no text-model call overflows the context."""
     rows = "\n".join(f"| {i} | {i * 1234.56:,.2f} | \u2713 |" for i in range(3000))
-    parts = X.group_pages([(1, rows), (2, "word " * 5000), (3, "short page")], X.MAX_PROMPT_TOKENS)
-    assert len(parts) > 3 and all(X.token_estimate(t) <= X.MAX_PROMPT_TOKENS for _, t in parts)
-    assert X.token_estimate("12345") == 5
-    assert X.token_estimate(X.fit_tokens(rows, 1000)) <= 1000
+    parts = group_pages([(1, rows), (2, "word " * 5000), (3, "short page")], MAX_PROMPT_TOKENS)
+    assert len(parts) > 3 and all(token_estimate(t) <= MAX_PROMPT_TOKENS for _, t in parts)
+    assert token_estimate("12345") == 5
+    assert token_estimate(fit_tokens(rows, 1000)) <= 1000
 
 
 if __name__ == "__main__":

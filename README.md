@@ -58,7 +58,7 @@ uv run python extract_pdfs.py D:\docs -r                  # a folder and its sub
 uv run python extract_pdfs.py report.pdf --no-llm --no-vision   # fast, no Ollama
 ```
 
-With no argument, the script reads every PDF in `Doc/` next to the script, and writes to `output/` next to the script, from whatever folder you run it in (`INPUT_FOLDER` / `OUTPUT_ROOT` at the top of `extract_pdfs.py`).
+With no argument, the script reads every PDF in `Doc/` next to the script, and writes to `output/` next to the script, from whatever folder you run it in (`INPUT_FOLDER` / `OUTPUT_ROOT` in `pdf_extract/config.py`).
 
 | Option | Meaning |
 |---|---|
@@ -73,7 +73,7 @@ With no argument, the script reads every PDF in `Doc/` next to the script, and w
 | `--docling-ocr auto\|on\|off` | Docling page OCR (auto = only PDFs with scanned pages) |
 | `--fast` | analyse only the first part of long documents |
 
-All tunable values (models, thresholds, chunk size...) are in the `CONFIG` section at the top of `extract_pdfs.py`.
+All tunable values (models, thresholds, chunk size...) are in `pdf_extract/config.py`; the prompts are in `pdf_extract/prompts.py`.
 
 ## Output
 
@@ -92,6 +92,28 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `scans_cleaned.pdf` | only for scanned PDFs: cleaned pages with a searchable text layer |
 
 A sample run on the PDFs in `Doc/` is in `output/2026-12-12_23-32-33/`.
+
+## Code layout
+
+| Path | What it does |
+|---|---|
+| `extract_pdfs.py` | command line: find the PDFs, run each one, batch summary |
+| `pdf_extract/config.py` | every tunable value, and the per-run Settings |
+| `pdf_extract/prompts.py` | the prompts sent to the local models |
+| `pdf_extract/pipeline.py` | the seven steps for one PDF |
+| `pdf_extract/models.py` | Docling and PaddleOCR, loaded once |
+| `pdf_extract/llm.py` | Ollama calls and their token usage |
+| `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
+| `pdf_extract/watermarks.py` | text watermarks |
+| `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
+| `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract |
+| `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |
+| `pdf_extract/charts.py` | charts read from vector drawings, vision chart JSON as a table |
+| `pdf_extract/signatures.py` | signatures found by their surroundings |
+| `pdf_extract/markdown.py` | document.md |
+| `pdf_extract/analysis.py` | summary and key facts with the text model |
+| `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
+| `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |
 
 ## Architecture
 

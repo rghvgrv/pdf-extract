@@ -8,13 +8,13 @@
 
 ## In one paragraph
 
-`extract_pdfs.py` is a local, single-process batch pipeline. **Docling** finds the layout (where the text blocks, tables and pictures are, and in which order). **PyMuPDF** gives the PDF's own characters, lines and vector drawings, so every table value and every vector-chart number comes straight from the file, never from OCR or a model. **PaddleOCR** reads scanned pages and pictures. **Ollama** runs two local models, used only where the PDF itself cannot answer: `qwen2.5:7b` for the summary / key facts and `qwen2.5vl:7b` for picture descriptions, raster charts and table layouts the rules are unsure of. Every optional part fails soft: without OCR or Ollama the text, tables and vector charts are the same. Each run ends with a self-check of how much of the PDF reached the output.
+`extract_pdfs.py` (command line) and the `pdf_extract` package form a local, single-process batch pipeline. **Docling** finds the layout (where the text blocks, tables and pictures are, and in which order). **PyMuPDF** gives the PDF's own characters, lines and vector drawings, so every table value and every vector-chart number comes straight from the file, never from OCR or a model. **PaddleOCR** reads scanned pages and pictures. **Ollama** runs two local models, used only where the PDF itself cannot answer: `qwen2.5:7b` for the summary / key facts and `qwen2.5vl:7b` for picture descriptions, raster charts and table layouts the rules are unsure of. Every optional part fails soft: without OCR or Ollama the text, tables and vector charts are the same. Each run ends with a self-check of how much of the PDF reached the output.
 
 ## Components
 
 ```mermaid
 flowchart LR
-    PDF[(PDF files)] --> CLI[extract_pdfs.py<br/>CLI + batch loop]
+    PDF[(PDF files)] --> CLI[extract_pdfs.py + pdf_extract<br/>CLI, batch loop, pipeline]
     CLI --> DL[Docling<br/>layout, reading order,<br/>TableFormer, picture classifier]
     CLI --> MU[PyMuPDF<br/>chars, fonts, colours,<br/>lines, vector drawings, render]
     CLI --> CV[OpenCV<br/>scan clean-up, QR / barcodes]
@@ -24,6 +24,30 @@ flowchart LR
     OUT --> RAG[RAG index<br/>outside this project]
 ```
 
+## Modules
+
+| Path | What it does |
+|---|---|
+| `extract_pdfs.py` | command line: find the PDFs, run each one, batch summary |
+| `pdf_extract/config.py` | every tunable value, and the per-run Settings |
+| `pdf_extract/prompts.py` | the prompts sent to the local models |
+| `pdf_extract/pipeline.py` | the seven steps for one PDF |
+| `pdf_extract/models.py` | Docling and PaddleOCR, loaded once |
+| `pdf_extract/llm.py` | Ollama calls and their token usage |
+| `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
+| `pdf_extract/watermarks.py` | text watermarks |
+| `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
+| `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract |
+| `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |
+| `pdf_extract/charts.py` | charts read from vector drawings, vision chart JSON as a table |
+| `pdf_extract/signatures.py` | signatures found by their surroundings |
+| `pdf_extract/markdown.py` | document.md |
+| `pdf_extract/analysis.py` | summary and key facts with the text model |
+| `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
+| `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |
+
+Dependencies only point down this list's layers: `config` / `prompts` / `text` at the bottom, `tables/*`, `images`, `charts` in the middle, `pipeline` on top, `extract_pdfs.py` above it. There are no import cycles.
+
 ## Runtime facts
 
 | Item | Value |
@@ -32,6 +56,6 @@ flowchart LR
 | Network | none at run time (Docling and PaddleOCR download their models on first use; Ollama is `localhost`) |
 | Input | PDF files or folders as arguments; default `Doc/` next to the script |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
-| Configuration | `CONFIG` block at the top of `extract_pdfs.py`, plus CLI flags |
+| Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |
 | Tests | `test_extract_pdfs.py` (regression), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`) |
 | Time, CPU only | 1 to 3 min per 10 pages without Ollama; the LLM adds 3 to 12 min per document |

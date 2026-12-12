@@ -1,0 +1,97 @@
+"""Prompts for the local models (<<TEXT>> / <<HINT>> / <<ROWS>> are replaced)."""
+
+
+# ======================================================================
+# PROMPTS  (<<TEXT>> / <<HINT>> are replaced, so JSON braces need no escaping)
+# ======================================================================
+
+VISION_PROMPT = """You are looking at one image cut out of a PDF page. <<HINT>>
+Describe only what is really visible. Never guess.
+
+Return ONLY JSON with exactly these keys:
+{
+  "imageType": "chart, diagram, table, photo, logo, signature, stamp, qr_code, bar_code, screenshot, map, scan, decorative or other",
+  "title": "",
+  "description": "",
+  "visibleText": "",
+  "keyFacts": [],
+  "chart": null
+}
+
+- description: 2-5 sentences on what the image shows and what it means.
+- visibleText: all readable text in the image, one line per line.
+- keyFacts: numbers, dates, names and findings a reader would look up.
+- If the image is a chart or graph, "chart" is:
+  {"chartType": "bar, line, pie, scatter, area or other", "xAxis": "", "yAxis": "",
+   "unit": "", "categories": [], "series": [{"name": "", "values": []}],
+   "estimated": false}
+  categories = the x-axis labels (or pie slices), in order. Each series has one
+  value per category, in the same order, as a number, or null when it can't be
+  read. Use the printed data labels when there are any; otherwise read the
+  values off the axis and set "estimated": true.
+- If the image carries no information (page background, texture, gradient,
+  border, ornament, hologram, security pattern), set imageType to "decorative"
+  and leave everything else empty.
+"""
+
+SECTION_PROMPT = """Below is one part of a longer document. Return ONLY JSON:
+{"summary": "", "keyFacts": [{"field": "", "value": "", "page": 0}]}
+
+summary: 2-4 sentences on what this part says (facts, results, amounts,
+obligations, decisions), in the document's language.
+keyFacts: names of people and organisations, IDs and reference numbers, dates,
+amounts and prices, addresses, contact details, terms - each value copied
+exactly as written. "page" is the number of the nearest [Page N] line above it.
+Use only what is in the text.
+
+Document part:
+
+<<TEXT>>
+"""
+
+ANALYSIS_PROMPT = """Analyze this document. It can be any kind of document
+(contract, report, invoice, manual, form, letter, policy, statement,
+certificate, presentation...).
+
+Return ONLY JSON with exactly these keys:
+{
+  "documentTitle": "", "documentType": "", "language": "", "confidence": 0,
+  "issuer": "", "recipients": [], "documentDate": "", "referenceNumber": "",
+  "shortSummary": "", "summary": "", "keyPoints": [], "topics": [],
+  "keyFacts": [{"field": "", "value": "", "page": 0}]
+}
+
+- confidence: 0-100, how sure you are about documentType.
+- issuer: who issued or wrote it (letterhead, logo, sender, signatory).
+- documentDate / referenceNumber: copied exactly as written.
+- shortSummary: one sentence. summary: one paragraph covering the WHOLE
+  document - use the PART SUMMARIES when they are given.
+- keyPoints: 3-8 short points a reader must know (amounts, dates, results).
+- keyFacts: names, IDs, dates, amounts, addresses, contacts, copied exactly,
+  with the page from the nearest [Page N] line.
+- Use only information in the document. Leave a field empty rather than guess.
+
+Document:
+
+<<TEXT>>
+"""
+
+
+TABLE_MEANING_PROMPT = """The image shows one table from a PDF. Below are its rows as they were read
+from the PDF: cells separated by " | ", an empty cell is "-".
+
+<<ROWS>>
+
+Answer these questions about the table. Return ONLY JSON:
+{"titleRows": 0, "headerRows": 1, "layout": "grid", "continuationRows": [], "groupRows": []}
+
+- titleRows: how many rows at the very top are a title or caption, not column names (0, 1 or 2).
+- headerRows: how many rows after the title rows are column headers. 0 if there are none,
+  for example a list of fields with labels on the left and their values on the right.
+- layout: "key-value" if every row is a label with its value beside it (labels down the
+  left; possibly two label/value pairs per row), otherwise "grid".
+- continuationRows: the numbers of rows (e.g. 7 for R7) that are not a new record but the
+  wrapped next line of the row above. [] if there are none.
+- groupRows: the numbers of rows below the header that are a heading for the rows under
+  them (e.g. a site, account or category name), not data. [] if there are none.
+"""

@@ -1,0 +1,199 @@
+"""Clean-up of Docling's text: hyphens, headers / footers, split paragraphs, captions."""
+import math
+import re
+
+from docling_core.types.doc import ContentLayer, DocItemLabel, PictureItem, TableItem, TextItem
+
+from pdf_extract.config import HEADER_REPEAT_SHARE, JOIN_MIN_CHARS, PAGE_BAND_SHARE, PAGE_NUMBER_RE
+from pdf_extract.text import fix_chars, fix_spacing, normalize_text
+from pdf_extract.geometry import item_rect, page_of, walk
+
+
+# ======================================================================
+# TEXT CLEAN-UP ON DOCLING'S DOCUMENT
+# ======================================================================
+
+def hyphen_facts(pdf):
+    """compounds: hyphenated words written on one line ("well-known");
+    breaks: (left, right) pairs hyphenated at a line end."""
+    compounds, breaks = set(), set()
+    for page in pdf:
+        lines = [ln.strip() for ln in fix_chars(page.get_text()).splitlines()]
+        for i, ln in enumerate(lines):
+            for m in re.finditer(r"([^\W\d_]+)-([^\W\d_]+)", ln):
+                compounds.add(f"{m.group(1)}-{m.group(2)}".lower())
+            m = re.search(r"([^\W\d_]+)-$", ln)
+            if m and i + 1 < len(lines):
+                n = re.match(r"([^\W\d_]+)", lines[i + 1])
+                if n:
+                    breaks.add((m.group(1), n.group(1)))
+    restore = [(re.compile(r"(?<!\w)" + re.escape(a + b) + r"(?!\w)"), f"{a}-{b}")
+               for a, b in breaks if f"{a}-{b}".lower() in compounds]
+    return compounds, restore
+
+
+def restore_hyphens(text, restore):
+    """Docling drops the hyphen at a line break: right for "algo-/rithm",
+    wrong for "well-/known". Put it back where the PDF uses the compound."""
+    for pattern, hyphenated in restore:
+        text = pattern.sub(hyphenated, text)
+    return text
+
+
+def clean_docling_text(doc, restore):
+    """Odd characters, spacing and broken compounds fixed in every text item
+    and table cell. Returns how many items changed."""
+    changed = 0
+    for item, _ in walk(doc):
+        if isinstance(item, TableItem):
+            for cell in item.data.table_cells:
+                if cell.text:
+                    new = restore_hyphens(fix_spacing(
+                        fix_chars(cell.text), letter_spacing=False), restore)
+                    if new != cell.text:
+                        cell.text, changed = new, changed + 1
+        elif isinstance(item, TextItem) and item.text:
+            new = fix_chars(item.text)
+            if item.label not in (DocItemLabel.CODE, DocItemLabel.FORMULA):
+                new = restore_hyphens(fix_spacing(new), restore)
+            if new != item.text:
+                item.text, changed = new, changed + 1
+    return changed
+
+
+def headers_and_footers(doc, n_pages):
+    """Running headers, footers and page numbers out of the body: the ones
+    Docling labelled, plus text it left in the body that repeats in the top
+    or bottom band of many pages (numbers ignored, so "Page 3" = "Page 4").
+    Returns ({pageHeaders, pageFooters}, {page: [Rect]})."""
+    found = {"pageHeaders": {}, "pageFooters": {}}
+    rects = {}
+
+    def record(kind, item, source):
+        page_no, rect = item_rect(item, doc)
+        if rect is not None:
+            rects.setdefault(page_no, []).append(rect)
+        key = re.sub(r"\d+", "#", normalize_text(item.text))
+        e = found[kind].setdefault(
+            key, {"text": item.text.strip(), "pages": set(), "source": source})
+        e["pages"].add(page_no)
+
+    for item, _ in walk(doc, layers={ContentLayer.FURNITURE}):
+        if isinstance(item, TextItem) and (item.text or "").strip():
+            page_no, rect = item_rect(item, doc)
+            top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
+            kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
+                (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
+            record(kind, item, "docling")
+
+    band_items, pages_of = [], {}
+    for item, _ in walk(doc, traverse_pictures=False):
+        if not isinstance(item, TextItem) or not (item.text or "").strip() or len(item.text) > 200:
+            continue
+        page_no, rect = item_rect(item, doc)
+        if rect is None:
+            continue
+        height = doc.pages[page_no].size.height
+        zone = "pageHeaders" if rect.y1 <= height * PAGE_BAND_SHARE else \
+            "pageFooters" if rect.y0 >= height * \
+            (1 - PAGE_BAND_SHARE) else None
+        if zone:
+            # "Page 3" = "Page 4" for running text, but headings must match exactly:
+            # "Section 1" and "Section 2" at the top of their pages are real headings
+            heading = item.label in (
+                DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)
+            text = normalize_text(item.text)
+            key = (zone, text if heading else re.sub(r"\d+", "#", text))
+            band_items.append((key, item))
+            pages_of.setdefault(key, set()).add(page_no)
+    need = max(2, math.ceil(n_pages * HEADER_REPEAT_SHARE))
+    moved = 0
+    for key, item in band_items:
+        if (n_pages >= 2 and len(pages_of[key]) >= need) or PAGE_NUMBER_RE.match(item.text):
+            item.content_layer = ContentLayer.FURNITURE
+            record(key[0], item, "repeated in the page margin")
+            moved += 1
+    result = {k: [{"text": e["text"], "pages": sorted(p for p in e["pages"] if p), "source": e["source"]}
+                  for e in v.values()] for k, v in found.items()}
+    return result, rects, moved
+
+
+def join_split_paragraphs(doc, compounds):
+    """A paragraph cut by a column or page break comes out as two items: the
+    first ends without . ! ? : ; and the next starts in lower case. They are
+    joined (captions, footnotes, pictures and tables may lie between)."""
+    joins, prev = [], None
+    for item, _ in walk(doc, traverse_pictures=False):
+        if isinstance(item, (PictureItem, TableItem)) or \
+                (isinstance(item, TextItem) and item.label in (DocItemLabel.CAPTION, DocItemLabel.FOOTNOTE)):
+            continue
+        if not (isinstance(item, TextItem) and item.label in (DocItemLabel.TEXT, DocItemLabel.PARAGRAPH)):
+            prev = None
+            continue
+        a, b = (prev.text or "").rstrip(
+        ) if prev else "", (item.text or "").lstrip()
+        if prev is not None and len(a) >= JOIN_MIN_CHARS and b and b[0].islower() \
+                and not re.search(r"[.!?:;…]['\")\]”’»]*$", a) and re.search(r"[\w,\-–(]$", a):
+            m = re.search(r"([^\W\d_]+)-$", a)
+            if m and a[-2:-1].isalpha():
+                right = re.match(r"[^\W\d_]+", b)
+                hyphen = right and f"{m.group(1)}-{right.group(0)}".lower() in compounds
+                prev.text = (a + b) if hyphen else (a[:-1] + b)
+            else:
+                prev.text = a + " " + b
+            item.content_layer = ContentLayer.BACKGROUND
+            joins.append({"from": page_of(prev), "to": page_of(item)})
+            continue                    # a paragraph may run over 3 pieces
+        prev = item
+    return joins
+
+
+CAPTION_START_RE = re.compile(r"(?:table|tab\.|figure|fig\.|chart|exhibit)\s*\d+", re.I)
+
+
+def fix_table_captions(doc, tables):
+    """Docling joins text across a page break even when the part on the next
+    page is a caption of its own ("Table 6: ... Table 7: ..."): such a part is
+    split off again, as an item on its own page. And a caption Docling gave a
+    table on another page goes to the first table without a caption below it
+    on the caption's page. Returns how many were fixed."""
+    moved = 0
+    for item in list(doc.texts):
+        text = item.text or ""
+        for k in range(len(item.prov) - 1, 0, -1):          # from the end: pieces keep their order
+            if item.prov[k].page_no == item.prov[k - 1].page_no:
+                continue
+            start = item.prov[k].charspan[0]
+            m = CAPTION_START_RE.search(text, max(0, start - 10))
+            if not m or m.start() > start + 10 or not text[:m.start()].strip():
+                continue
+            cut = m.start()
+            prov = [p.model_copy(update={"charspan": (max(0, p.charspan[0] - cut), max(0, p.charspan[1] - cut))})
+                    for p in item.prov[k:]]
+            # a caption hangs under its table: the new piece goes after that table
+            parent = item.parent.resolve(doc) if item.parent else None
+            sibling = parent if isinstance(parent, (TableItem, PictureItem)) else item
+            label = DocItemLabel.TEXT if sibling is not item else item.label
+            new = doc.insert_text(sibling=sibling, label=label, text=text[cut:].strip(), prov=prov[0])
+            new.prov = prov
+            text, item.prov = text[:cut].rstrip(), item.prov[:k]
+            item.text = item.orig = text
+            moved += 1
+    for t in tables:
+        keep = []
+        for ref in t.captions:
+            cap = ref.resolve(doc)
+            if page_of(cap) in (None, page_of(t)):
+                keep.append(ref)
+                continue
+            cp, cr = item_rect(cap, doc)
+            below = [(r.y0, o) for o in tables if o is not t and not o.captions
+                     for p, r in [item_rect(o, doc)] if p == cp and r is not None and cr is not None
+                     and r.y0 >= cr.y1 - 2]
+            if below:
+                min(below, key=lambda x: x[0])[1].captions.append(ref)
+                moved += 1
+            else:
+                keep.append(ref)
+        t.captions = keep
+    return moved

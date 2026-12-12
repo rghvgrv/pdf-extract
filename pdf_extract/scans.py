@@ -1,0 +1,265 @@
+"""Scanned pages: clean the image, OCR it into an invisible text layer."""
+import pymupdf
+
+from pdf_extract.config import (SCAN_DENOISE, SCAN_DPI, SCAN_JPEG_QUALITY, SCAN_LOW_CONFIDENCE, SCAN_MAX_SKEW,
+    SCAN_MIN_LINE_CONFIDENCE, SCAN_ROTATION_RETRY, SCAN_SKEW_WORK_WIDTH, SCAN_UNEVEN_BACKGROUND)
+from pdf_extract.text import fix_chars
+
+
+# ======================================================================
+# SCANNED PAGES - clean the image, OCR it into an invisible text layer
+# ======================================================================
+
+def estimate_skew(gray):
+    """Angle (degrees) that makes the text lines horizontal: the rotation
+    whose row-ink profile has the sharpest peaks."""
+    import cv2
+    import numpy as np
+    scale = min(1.0, SCAN_SKEW_WORK_WIDTH / gray.shape[1])
+    small = cv2.resize(gray, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_AREA)
+    _, ink = cv2.threshold(
+        small, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    if ink.mean() < 0.5:                         # (almost) blank page
+        return 0.0
+    h, w = ink.shape
+
+    def sharpness(angle):
+        m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+        rows = cv2.warpAffine(ink, m, (w, h), flags=cv2.INTER_NEAREST).sum(
+            axis=1, dtype=np.float64)
+        return float(np.sum(np.diff(rows) ** 2))
+
+    best = max(np.arange(-SCAN_MAX_SKEW,
+               SCAN_MAX_SKEW + 0.01, 0.5), key=sharpness)
+    best = max(np.arange(best - 0.5, best + 0.51, 0.1), key=sharpness)
+    return round(float(best), 2)
+
+
+def rotate_image(gray, angle):
+    import cv2
+    h, w = gray.shape
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    return cv2.warpAffine(gray, m, (w, h), flags=cv2.INTER_CUBIC, borderValue=255)
+
+
+def noise_sigma(gray):
+    """Pixel noise level (Immerkaer's fast estimate)."""
+    import cv2
+    import numpy as np
+    kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float32)
+    conv = cv2.filter2D(gray.astype(np.float32), -1, kernel)[1:-1, 1:-1]
+    return float(np.sqrt(np.pi / 2) * np.abs(conv).sum() / (6 * conv.shape[0] * conv.shape[1]))
+
+
+def scan_image(page):
+    """(greyscale image, its dpi) of a scanned page. A page that is one
+    upright full-page image is taken from the image itself, at its own
+    resolution (noise is measured and removed best there); any other page
+    is rendered at SCAN_DPI."""
+    import numpy as np
+    try:
+        infos = [i for i in page.get_image_info(xrefs=True) if i.get("xref")]
+        area = page.rect.get_area()
+        if page.rotation == 0 and len(infos) == 1 and area:
+            info = infos[0]
+            a, b, c, d = info["transform"][:4]
+            covers = (pymupdf.Rect(info["bbox"]) & page.rect).get_area() / area
+            if covers >= 0.95 and abs(b) < 1e-3 and abs(c) < 1e-3 and a > 0 and d > 0:
+                pix = pymupdf.Pixmap(page.parent, info["xref"])
+                if pix.alpha or pix.n != 1:
+                    pix = pymupdf.Pixmap(
+                        pymupdf.csGRAY, pix if not pix.alpha else pymupdf.Pixmap(pix, 0))
+                dpi = pix.width / (page.rect.width / 72)
+                gray = np.frombuffer(pix.samples, np.uint8).reshape(
+                    pix.height, pix.stride)[:, :pix.width]
+                return np.ascontiguousarray(gray), dpi
+    except Exception:
+        pass
+    pix = page.get_pixmap(dpi=SCAN_DPI, colorspace=pymupdf.csGRAY, alpha=False)
+    gray = np.frombuffer(pix.samples, np.uint8).reshape(
+        pix.height, pix.stride)[:, :pix.width]
+    return np.ascontiguousarray(gray), SCAN_DPI
+
+
+def clean_scan(gray):
+    """Straighten, flatten uneven lighting, stretch contrast, remove speckle.
+    Returns (image, {what was done}). Kept greyscale: OCR reads grey better
+    than hard black/white."""
+    import cv2
+    import numpy as np
+    done = {}
+    angle = estimate_skew(gray)
+    if abs(angle) >= 0.1:
+        gray = rotate_image(gray, angle)
+    done["skewCorrectedDegrees"] = angle
+
+    # paper colour estimated by removing the text (dilate) and smoothing
+    small = cv2.resize(gray, None, fx=0.25, fy=0.25,
+                       interpolation=cv2.INTER_AREA)
+    paper = cv2.medianBlur(cv2.dilate(small, np.ones((7, 7), np.uint8)), 21)
+    spread = float(np.percentile(paper, 95) - np.percentile(paper, 5))
+    if spread > SCAN_UNEVEN_BACKGROUND:          # shadows, yellowing, phone photo
+        paper = cv2.resize(
+            paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+        gray = cv2.normalize(255 - cv2.absdiff(gray, paper),
+                             None, 0, 255, cv2.NORM_MINMAX)
+        done["backgroundFlattened"] = True
+    if SCAN_DENOISE:
+        strength = int(min(20, round(noise_sigma(gray))))
+        if strength >= 3:
+            gray = cv2.fastNlMeansDenoising(
+                gray, None, h=strength, templateWindowSize=7, searchWindowSize=21)
+            done["denoiseStrength"] = strength
+    # after denoising, so speckle isn't amplified
+    lo, hi = np.percentile(gray, (1, 99))
+    if hi - lo > 10 and (lo > 5 or hi < 250):    # faded / grey scan
+        gray = np.clip((gray.astype(np.float32) - lo) *
+                       255.0 / (hi - lo), 0, 255).astype(np.uint8)
+        done["contrastStretched"] = True
+    return gray, done
+
+
+def ocr_lines(ocr, image):
+    """[(text, confidence, (x0, y0, x1, y1))] from PaddleOCR (3.x or 2.x).
+    image: a file path or a numpy array (greyscale or BGR)."""
+    import numpy as np
+    if not isinstance(image, str):
+        import cv2
+        if image.ndim == 2:
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    lines = []
+
+    def box(poly):
+        pts = np.array(poly, dtype=float).reshape(-1, 2)
+        return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
+
+    if hasattr(ocr, "predict"):                                          # 3.x
+        for res in ocr.predict(image):
+            data = res if isinstance(res, dict) else getattr(res, "json", None)
+            if not isinstance(data, dict):
+                continue
+            data = data.get("res", data)
+            polys = data.get("rec_polys")
+            if polys is None or len(polys) == 0:
+                polys = data.get("rec_boxes") if data.get(
+                    "rec_boxes") is not None else []
+            for text, score, poly in zip(data.get("rec_texts") or [], data.get("rec_scores") or [], polys):
+                if str(text).strip():
+                    lines.append(
+                        (fix_chars(str(text)), float(score), box(poly)))
+    else:                                                                # 2.x
+        for page in ocr.ocr(image, cls=True) or []:
+            for poly, (text, score) in page or []:
+                if str(text).strip():
+                    lines.append(
+                        (fix_chars(str(text)), float(score), box(poly)))
+    return lines
+
+
+def mean_confidence(lines):
+    """Character-weighted mean OCR confidence, or None."""
+    chars = sum(len(t) for t, _, _ in lines)
+    return round(sum(s * len(t) for t, s, _ in lines) / chars, 3) if chars else None
+
+
+def best_rotation(ocr, gray):
+    """Quarter turns (0-3, counter-clockwise) that make the page upright,
+    judged by how much confident text OCR finds on a small copy."""
+    import cv2
+    import numpy as np
+    scale = min(1.0, 1400 / max(gray.shape))
+    small = cv2.resize(gray, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_AREA)
+    scores = {}
+    for k in range(4):
+        lines = ocr_lines(ocr, np.ascontiguousarray(np.rot90(small, k)))
+        scores[k] = sum(s * len(t) for t, s, _ in lines)
+    best = max(scores, key=scores.get)
+    return best if best and scores[best] > 1.2 * scores[0] else 0
+
+
+def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
+    """A copy of the PDF in which every scanned page is cleaned and carries an
+    invisible PaddleOCR text layer (like OCRmyPDF). Docling reads that layer
+    as text; its own OCR only fills gaps. Returns (path, report per page)."""
+    if not scanned or not settings.clean_scans:
+        return pdf_path, []
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        run.warn("OpenCV not installed - scanned pages are not cleaned "
+                 "(pip install opencv-python-headless)")
+        return pdf_path, []
+    ocr = models.ocr(run) if settings.scan_ocr == "paddle" else None
+    font = pymupdf.Font("cjk")          # covers Latin, Cyrillic, Greek, CJK...
+    report = []
+    with pymupdf.open(pdf_path) as src, pymupdf.open() as out:
+        for page in src:
+            n = page.number + 1
+            if n not in scanned:
+                out.insert_pdf(src, from_page=page.number, to_page=page.number)
+                continue
+            run.info(
+                f"page {n}: cleaning the scan{' + OCR' if ocr else ''} ...")
+            gray, dpi = scan_image(page)
+            # very high-res scan: shrink first (speed)
+            if dpi > SCAN_DPI * 1.5:
+                gray = cv2.resize(gray, None, fx=SCAN_DPI / dpi,
+                                  fy=SCAN_DPI / dpi, interpolation=cv2.INTER_AREA)
+            image, done = clean_scan(gray)
+            if dpi < SCAN_DPI * 0.9:                 # low-res scan: enlarge after cleaning
+                image = cv2.resize(image, None, fx=SCAN_DPI / dpi,
+                                   fy=SCAN_DPI / dpi, interpolation=cv2.INTER_CUBIC)
+            entry = {"page": n, "scanDpi": round(dpi), "ocrDpi": max(SCAN_DPI, round(min(dpi, SCAN_DPI * 1.5))),
+                     **done, "rotatedQuarterTurns": 0}
+            lines = []
+            if ocr is not None:
+                try:
+                    lines = ocr_lines(ocr, image)
+                    conf = mean_confidence(lines)
+                    if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3:
+                        turns = best_rotation(ocr, image)
+                        if turns:                        # sideways / upside-down scan
+                            image, done2 = clean_scan(
+                                np.ascontiguousarray(np.rot90(image, turns)))
+                            entry.update(rotatedQuarterTurns=turns,
+                                         skewCorrectedDegrees=done2["skewCorrectedDegrees"])
+                            lines = ocr_lines(ocr, image)
+                except Exception as ex:
+                    run.error(f"page {n}: OCR failed: {ex}")
+                    lines = []
+            sideways = entry["rotatedQuarterTurns"] % 2 == 1
+            w, h = (page.rect.height, page.rect.width) if sideways else (
+                page.rect.width, page.rect.height)
+            new = out.new_page(width=w, height=h)
+            new.insert_image(new.rect, stream=cv2.imencode(
+                ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
+            if lines:
+                new.insert_font(fontname="F0", fontbuffer=font.buffer)
+                sx, sy = w / image.shape[1], h / image.shape[0]
+                kept = 0
+                for text, score, (x0, y0, x1, y1) in lines:
+                    if score < SCAN_MIN_LINE_CONFIDENCE:
+                        continue
+                    r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
+                    if r.height > 1.5 * r.width and len(text) > 2:
+                        continue        # vertical text: left to Docling's OCR
+                    size = max(1.0, r.height * 0.8)
+                    width = font.text_length(text, fontsize=size)
+                    if width <= 0:
+                        continue
+                    origin = pymupdf.Point(r.x0, r.y1 - r.height * 0.2)
+                    new.insert_text(origin, text, fontsize=size, fontname="F0", render_mode=3,
+                                    morph=(origin, pymupdf.Matrix(r.width / width, 1)))
+                    kept += 1
+                low = sum(1 for _, s, _ in lines if s < SCAN_LOW_CONFIDENCE)
+                entry.update(ocrLines=len(lines), ocrLinesKept=kept, lowConfidenceLines=low,
+                             ocrConfidence=mean_confidence(lines))
+            else:
+                entry.update(ocrLines=0, ocrConfidence=None)
+            report.append(entry)
+        out.subset_fonts()
+        out.save(out_path, garbage=3, deflate=True)
+    return out_path, report

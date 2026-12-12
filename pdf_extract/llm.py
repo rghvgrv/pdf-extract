@@ -1,0 +1,76 @@
+"""Calls to the local Ollama models, and their token usage."""
+import io
+import json
+import re
+
+from pdf_extract.config import (LLM_ANSWER_TOKENS, LLM_CONTEXT_TOKENS, LLM_TEMPERATURE, TEXT_MODEL, VISION_ANSWER_TOKENS,
+    VISION_MAX_SIDE_PX, VISION_MODEL)
+from pdf_extract.prompts import VISION_PROMPT
+
+
+LLM_USAGE = {}   # tokens per use of the models (analysis / pictures / tables), reset for every PDF
+
+
+def count_usage(use, response):
+    u = LLM_USAGE.setdefault(use, {"calls": 0, "input": 0, "output": 0})
+    u["calls"] += 1
+    u["input"] += getattr(response, "prompt_eval_count", 0) or 0
+    u["output"] += getattr(response, "eval_count", 0) or 0
+
+
+def parse_json_reply(content):
+    content = (content or "").strip()
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", content, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                pass
+    return {"error": "the model did not return valid JSON", "raw": content}
+
+
+def ask_vision(image, hint):
+    from ollama import chat
+    small = image.convert("RGB")
+    small.thumbnail((VISION_MAX_SIDE_PX, VISION_MAX_SIDE_PX))
+    buffer = io.BytesIO()
+    small.save(buffer, format="PNG")
+    response = chat(
+        model=VISION_MODEL, format="json",
+        messages=[{"role": "user", "content": VISION_PROMPT.replace("<<HINT>>", hint),
+                   "images": [buffer.getvalue()]}],
+        options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
+                 "num_predict": VISION_ANSWER_TOKENS})
+    count_usage("pictures", response)
+    data = parse_json_reply(response.message.content)
+    return data if isinstance(data, dict) else {"error": "unexpected reply", "raw": str(data)}
+
+
+# ======================================================================
+# ANALYSIS (text model)
+# ======================================================================
+
+def ask_llm_json(prompt, run):
+    from ollama import chat
+    try:
+        r = chat(model=TEXT_MODEL, format="json", messages=[{"role": "user", "content": prompt}],
+                 options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
+                          "num_predict": LLM_ANSWER_TOKENS})
+    except Exception as ex:
+        run.error(f"LLM call failed ({TEXT_MODEL}): {ex} - is Ollama running?")
+        return {"error": str(ex)}, 0, 0
+    count_usage("analysis", r)
+    tin, tout = getattr(r, "prompt_eval_count", 0) or 0, getattr(
+        r, "eval_count", 0) or 0
+    if tin + LLM_ANSWER_TOKENS > LLM_CONTEXT_TOKENS:
+        run.warn(
+            "prompt larger than planned, its end may be cut - lower CHARS_PER_TOKEN")   # ponytail: estimate, not the tokenizer
+    data = parse_json_reply(r.message.content)
+    if not isinstance(data, dict):
+        data = {"error": "unexpected reply", "raw": str(data)}
+    if "raw" in data:
+        run.warn("the text model did not return valid JSON - reply skipped")
+    return data, tin, tout

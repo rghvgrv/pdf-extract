@@ -1,12 +1,12 @@
 # Where the LLM is used, and how many tokens it can consume
 
-Two local models run through Ollama. There are **three places** that call them, and each one is optional. Everything else is deterministic code: text, table values, vector-chart numbers, OCR and the accuracy check never pass through a language model.
+Two local models run through Ollama. Prompts: `pdf_extract/prompts.py`; calls and token counting: `pdf_extract/llm.py` (the table call is in `pdf_extract/tables/meaning.py`). There are **three places** that call them, and each one is optional. Everything else is deterministic code: text, table values, vector-chart numbers, OCR and the accuracy check never pass through a language model.
 
 | # | Where (function) | Model | When it runs | What it may decide | What it may **not** do |
 |---|---|---|---|---|---|
-| 1 | Step 6, `analyse()` -> `ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if not found |
-| 2 | Step 4, `process_images()` -> `ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision` | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
-| 3 | Step 3, `read_table()` -> `ask_table_meaning()` | `qwen2.5vl:7b` | only tables the rules are unsure of (`--table-llm auto`, default); every table with `always`; never with `off` or `--no-vision` | how many title rows and header rows, field list or not, which rows are wrapped text | write or change a cell; the answer is a few integers, rejected if it doesn't fit the grid |
+| 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if not found |
+| 2 | Step 4, `images.process_images()` -> `llm.ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision` | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
+| 3 | Step 3, `tables/read.read_table()` -> `tables/meaning.ask_table_meaning()` | `qwen2.5vl:7b` | only tables the rules are unsure of (`--table-llm auto`, default); every table with `always`; never with `off` or `--no-vision` | how many title rows and header rows, field list or not, which rows are wrapped text | write or change a cell; the answer is a few integers, rejected if it doesn't fit the grid |
 
 ```mermaid
 flowchart LR
@@ -103,7 +103,7 @@ Pictures dominate long documents. For RAG ingestion where descriptions aren't ne
 
 ## Settings
 
-| Constant in `extract_pdfs.py` | Default | Effect |
+| Constant in `pdf_extract/config.py` | Default | Effect |
 |---|---|---|
 | `TEXT_MODEL`, `VISION_MODEL` | `qwen2.5:7b`, `qwen2.5vl:7b` | any Ollama model can be swapped in |
 | `LLM_CONTEXT_TOKENS` | 8192 | context per call; larger = fewer analysis calls, more RAM |

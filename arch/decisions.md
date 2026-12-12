@@ -104,7 +104,7 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | Scan clean-up, QR / barcodes | OpenCV (headless) | already a dependency of Docling / Paddle; scikit-image has no barcode reader |
 | CSV / data frames | pandas | already a dependency of Docling |
 | Packaging | uv + `uv.lock` | exact, reproducible installs in seconds; pip has no lock file, Poetry is slower |
-| Code layout | one file, `extract_pdfs.py` | copy-and-run; split into a package once more than one person changes it |
+| Code layout | a thin command line (`extract_pdfs.py`) over the `pdf_extract` package, one module per step / concern, settings and prompts in their own files | one 5,000-line file was hard to read and review; a package per step keeps each part small and testable, with no framework or plugin layer |
 
 ## Design rules (and the decision behind each)
 
