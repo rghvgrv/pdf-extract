@@ -17,7 +17,7 @@
 ```mermaid
 flowchart TD
     A([extract_pdfs.py inputs]) --> B{Inputs given?}
-    B -- no --> B1[Use Doc/ next to the script]
+    B -- no --> B1[INPUT_PDF from config.py,<br/>or Doc/ if it is None]
     B -- yes --> B2[Files / folders, -r for sub-folders]
     B1 --> C[Find PDFs]
     B2 --> C

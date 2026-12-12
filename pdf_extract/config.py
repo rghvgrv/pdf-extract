@@ -13,6 +13,9 @@ from docling_core.types.doc import DocItemLabel
 # default input / output: next to this script, so the project runs from any folder or machine
 HERE = Path(__file__).resolve().parent.parent
 INPUT_FOLDER = HERE / "Doc"
+# one PDF to run when no path is given on the command line; None = every PDF in INPUT_FOLDER.
+# Any path works, e.g. Path(r"D:\docs\report.pdf")
+INPUT_PDF = HERE / "Doc" / "table_structures_test.pdf"
 OUTPUT_ROOT = HERE / "output"
 # PaddleOCR language code: en, de, fr, es, it...
 DEFAULT_LANGUAGE = "en"

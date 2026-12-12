@@ -54,7 +54,7 @@ Dependencies only point down this list's layers: `config` / `prompts` / `text` a
 |---|---|
 | Process model | one process, PDFs one after another; models loaded once per batch |
 | Network | none at run time (Docling and PaddleOCR download their models on first use; Ollama is `localhost`) |
-| Input | PDF files or folders as arguments; default `Doc/` next to the script |
+| Input | PDF files or folders as arguments; with none, `INPUT_PDF` in `config.py` (one PDF), or `Doc/` when it is `None` |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
 | Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |
 | Tests | `test_extract_pdfs.py` (regression), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`) |

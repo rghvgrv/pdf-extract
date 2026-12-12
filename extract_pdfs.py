@@ -55,7 +55,7 @@ Output per PDF, in output/<date-time>/<name>/:
                         with the OCR text layer (searchable, selectable)
 
 Usage:
-    python extract_pdfs.py                       # every PDF in ./Doc (next to this script)
+    python extract_pdfs.py                       # INPUT_PDF in pdf_extract/config.py (None: every PDF in ./Doc)
     python extract_pdfs.py report.pdf             # one file
     python extract_pdfs.py D:\\docs -r             # a folder and its sub-folders
     python extract_pdfs.py scan.pdf --lang de     # German (OCR language)
@@ -95,7 +95,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from pdf_extract.config import (DEFAULT_LANGUAGE, DOCLING_OCR, INPUT_FOLDER, OUTPUT_ROOT, Settings, TABLE_LLM)
+from pdf_extract.config import (DEFAULT_LANGUAGE, DOCLING_OCR, INPUT_FOLDER, INPUT_PDF, OUTPUT_ROOT, Settings,
+    TABLE_LLM)
 from pdf_extract.runlog import BANNER, log, plural
 from pdf_extract.models import Models
 from pdf_extract.text import file_sha256, save_json
@@ -131,7 +132,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Accurate extraction of text, OCR, tables, images "
                                              "and charts from PDFs.")
     ap.add_argument("inputs", nargs="*",
-                    help=f"PDF files and/or folders (default: {INPUT_FOLDER})")
+                    help=f"PDF files and/or folders (default: {INPUT_PDF or INPUT_FOLDER})")
     ap.add_argument("-r", "--recursive", action="store_true",
                     help="also search sub-folders")
     ap.add_argument("--lang", default=DEFAULT_LANGUAGE,
@@ -161,10 +162,11 @@ def main(argv=None):
                         ocr=not args.no_ocr, vision=not args.no_vision,
                         llm=not args.no_llm, full_analysis=not args.fast,
                         table_llm=args.table_llm or ("off" if args.no_vision else TABLE_LLM))
-    if not args.inputs and not INPUT_FOLDER.exists():
-        sys.exit(
-            f"No input given. Pass PDF files or folders, or put PDFs in '{INPUT_FOLDER}'.")
-    pdfs = find_pdfs(args.inputs or [INPUT_FOLDER], args.recursive)
+    default = Path(INPUT_PDF or INPUT_FOLDER)      # no path given: the PDF set in config.py, else Doc/
+    if not args.inputs and not default.exists():
+        sys.exit(f"No input given and '{default}' does not exist. Pass PDF files or folders, "
+                 "or set INPUT_PDF in pdf_extract/config.py.")
+    pdfs = find_pdfs(args.inputs or [default], args.recursive)
     if not pdfs:
         sys.exit("No PDF files found.")
 
