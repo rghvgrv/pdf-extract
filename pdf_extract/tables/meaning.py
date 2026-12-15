@@ -383,6 +383,10 @@ def check_meaning(reply, grid, rules):
         header = num("headerRows", 0, 4)
         if title + header >= grid.n_rows:
             raise ValueError("title and header rows leave no data")
+        # a title is one cell across the table (as the rules see it): a row of column names is not
+        for r in range(title):
+            if sum(1 for c in grid.cells if c.row == r and c.words) > 1:
+                raise ValueError(f"R{r + 1} is a title row but holds several cells")
         layout = "key-value" if str(reply.get("layout", "")).lower().startswith("key") else "grid"
         corrected = None
         if layout == "key-value":

@@ -335,6 +335,15 @@ def test_invoice_lines_not_field_list():
         assert t["columns"] == ["Description", "Quantity", "Unit Price", "Amount"], t["columns"]
         assert t["rows"][0] == ["Waste/Recycling Overage 03/20 Extra Yardage From 2026-02-23", "1.0000", "", "$49.38"]
         assert t["rows"][-1] == ["Recycling Service 04/01-04/30", "632.0000", "$9.06", "$5,725.92"], t["rows"]
+    # a "title row" that holds the column names: the answer is refused, the rules' header stands
+    read_mod.ask_table_meaning = lambda p, g, r: ({"titleRows": 1, "headerRows": 1, "layout": "grid",
+                                                   "continuationRows": [], "groupRows": []}, None)
+    try:
+        t = read_table(page, 1, pymupdf.Rect(36, 68, 596, y + 4), ctx)
+    finally:
+        read_mod.ask_table_meaning = ask
+    assert t["llm"]["status"] == "rejected" and "title row" in t["llm"]["reasons"][0], t["llm"]
+    assert t["columns"] == ["Description", "Quantity", "Unit Price", "Amount"], t["columns"]
 
 
 if __name__ == "__main__":
