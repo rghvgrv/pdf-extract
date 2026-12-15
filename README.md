@@ -58,7 +58,7 @@ uv run python extract_pdfs.py D:\docs -r                  # a folder and its sub
 uv run python extract_pdfs.py report.pdf --no-llm --no-vision   # fast, no Ollama
 ```
 
-With no argument, the script reads the one PDF set in `INPUT_PDF` in `pdf_extract/config.py` (now `Doc/table_structures_test.pdf`; any path works, e.g. `Path(r"D:\docs\report.pdf")`). Set `INPUT_PDF = None` to read every PDF in `Doc/` instead. Output goes to `output/` next to the script, from whatever folder you run it in.
+With no argument, the script reads the one PDF set in `INPUT_PDF` in `pdf_extract/config.py` as a full path, e.g. `INPUT_PDF = r"D:\docs\report.pdf"` (keep the `r` so the backslashes stay as typed). Set `INPUT_PDF = None` to read every PDF in `Doc/` instead. Output goes to `output/` next to the script, from whatever folder you run it in.
 
 | Option | Meaning |
 |---|---|

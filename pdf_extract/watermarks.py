@@ -161,6 +161,23 @@ def strip_words(text, budget, eligible):
     return text, removed
 
 
+def trim_residue(text, near_words):
+    """What a removed tiled watermark leaves at the start or end of an item: its dashes
+    and the letters of a word cut at the line end ("- - - - - Samp PART C" -> "PART C")."""
+    def residue(token):
+        w = token.strip(PUNCT + "-\u2013\u2014")
+        # ponytail: a real first / last word that is the start or end of a watermark word
+        # ("No" before "Not") would go too; only items lying on watermark words get here
+        # a whole watermark word is strip_words' job: it keeps a real "Pay" once the page's count is used up
+        return not w or any(m != w and (m.startswith(w) or m.endswith(w)) for m in near_words)
+    tokens = text.split()
+    while tokens and residue(tokens[0]):
+        tokens.pop(0)
+    while tokens and residue(tokens[-1]):
+        tokens.pop()
+    return " ".join(tokens)
+
+
 def remove_watermarks(doc, wm):
     """Watermark words out of Docling's text items and table cells. Items
     that held nothing else are hidden. Per page, items lying most on the
@@ -200,6 +217,9 @@ def remove_watermarks(doc, wm):
                 continue
             new, k = strip_words(
                 item.text, budget, Counter(w for _, w in near))
+            trimmed = trim_residue(new, {w for _, w in near})
+            k += trimmed != new
+            new = trimmed
             letters = re.sub(r"[\W\d_]", "", item.text or "")
             # rotated text sometimes comes out letter by letter ("C", "ON")
             fragment = 0 < len(letters) <= 3 and letters.upper(

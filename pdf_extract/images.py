@@ -240,6 +240,14 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
                 lines = ocr_lines(ocr, str(paths["images"] / name))
                 e["ocrText"] = "\n".join(t for t, _, _ in lines)
                 e["ocrConfidence"] = mean_confidence(lines)
+                # a table or chart Docling took for a picture: its words are PDF text, already in
+                # document.md, so the OCR stays in document.json only
+                if rect is not None and rect_page and 1 <= rect_page <= len(pdf) and page not in scanned:
+                    pdf_words = {w.lower() for x in pdf[rect_page - 1].get_text("words", clip=rect)
+                                 for w in re.findall(r"\w+", x[4])}
+                    ocr_words = re.findall(r"\w+", e["ocrText"].lower())
+                    e["ocrInPdfText"] = bool(ocr_words) and \
+                        sum(w in pdf_words for w in ocr_words) >= 0.8 * len(ocr_words)
             except Exception as ex:
                 run.error(f"OCR failed on {name}: {ex}")
         e["codes"] = decode_codes(paths["images"] / name)

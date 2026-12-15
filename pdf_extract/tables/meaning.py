@@ -77,6 +77,62 @@ def _majority(items):
     return Counter(items).most_common(1)[0][0] if items else None
 
 
+def field_pairs(grid, start, styles=None):
+    """The grid read as label | value pairs from row `start` on (columns 0|1,
+    and 2|3 in a 4-column form): (labels, values, label styles, value styles)."""
+    styles = styles or {}
+    pairs = [(0, 1)] if grid.n_cols == 2 else [(0, 1), (2, 3)]
+    cover = grid.covering()
+    lab, val, lst, vst = [], [], [], []
+    for r in range(start, grid.n_rows):
+        for l, v in pairs:
+            lc, vc = cover.get((r, l)), cover.get((r, v))
+            lt = lc.text if lc and lc.col == l and lc.row == r else ""
+            vt = vc.text if vc and vc.col == v and vc.row == r else ""
+            if lt or vt:
+                lab.append(lt)
+                val.append(vt)
+                lst.append(styles.get((r, l)))
+                vst.append(styles.get((r, v)))
+    return lab, val, lst, vst
+
+
+def labels_fit(labels):
+    """Every label cell holds a label (words, not a number, a price or an
+    empty cell beside a value), and the labels hardly repeat: a list of
+    records (invoice lines) repeats its descriptions and has amounts on the left
+    of the second pair, a field list does not."""
+    return bool(labels) and all(_label_like(x) for x in labels) and \
+        len({normalize_text(x) for x in labels}) >= 0.9 * len(labels)
+
+
+def field_list_problem(grid, start):
+    """Why the rows from `start` can't be a field list, or None if they can."""
+    if grid.n_cols not in (2, 4):
+        return f"field list with {grid.n_cols} columns"
+    lab = field_pairs(grid, start)[0]
+    if not lab:
+        return "no rows to read as label | value"
+    bad = [x for x in lab if not _label_like(x)]
+    if bad:
+        return (f"{len(bad)} of {len(lab)} cells on the label side are not labels "
+                f"(e.g. '{bad[0][:40] or '(empty, beside a value)'}')")
+    if not labels_fit(lab):
+        return "the labels repeat: rows of records, not a list of fields"
+    return None
+
+
+def named_field_header(grid, row):
+    """The row names a field list ("Field | Value", "Item | Details")."""
+    cover = grid.covering()
+    pairs = [(0, 1)] if grid.n_cols == 2 else [(0, 1), (2, 3)]
+
+    def text(j):
+        c = cover.get((row, j))
+        return normalize_text(c.text).rstrip(":") if c and c.words and c.col == j else ""
+    return all(text(l) in KV_LABEL_HEADERS and text(v) in KV_VALUE_HEADERS for l, v in pairs)
+
+
 def decide_meaning(grid, fills, hsegs=()):
     """Title rows, header rows and layout of a grid, by rules. Returns a dict
     with the decision, the evidence for it, and what remains uncertain."""
@@ -183,21 +239,8 @@ def decide_meaning(grid, fills, hsegs=()):
     # field list: labels down the left (and in column 3 of a 4-column form)
     layout, kv_how = "grid", None
     if nc in (2, 4):
-        pairs = [(0, 1)] if nc == 2 else [(0, 1), (2, 3)]
-        cover = grid.covering()
-        lab, val, lst, vst = [], [], [], []
-        for r in range(title, nr):
-            for l, v in pairs:
-                lc, vc = cover.get((r, l)), cover.get((r, v))
-                lt = lc.text if lc and lc.col == l and lc.row == r else ""
-                vt = vc.text if vc and vc.col == v and vc.row == r else ""
-                if lt or vt:
-                    lab.append(lt)
-                    val.append(vt)
-                    lst.append(styles.get((r, l)))
-                    vst.append(styles.get((r, v)))
-        labels_ok = lab and all(_label_like(x) for x in lab) and \
-            len({normalize_text(x) for x in lab}) >= 0.9 * len(lab)
+        lab, val, lst, vst = field_pairs(grid, title, styles)
+        labels_ok = labels_fit(lab)
         named = bool(lab) and normalize_text(lab[0]).rstrip(":") in KV_LABEL_HEADERS and \
             normalize_text(val[0]).rstrip(":") in KV_VALUE_HEADERS
         ls, vs_ = _majority(lst), _majority(vst)
@@ -341,8 +384,19 @@ def check_meaning(reply, grid, rules):
         if title + header >= grid.n_rows:
             raise ValueError("title and header rows leave no data")
         layout = "key-value" if str(reply.get("layout", "")).lower().startswith("key") else "grid"
-        if layout == "key-value" and grid.n_cols not in (2, 4):
-            raise ValueError(f"field list with {grid.n_cols} columns")
+        corrected = None
+        if layout == "key-value":
+            # The model only confirms a field list the cells allow: a table of
+            # records (invoice lines: description | qty | price | amount) with
+            # 4 columns is not two label | value pairs, whatever the model says.
+            # Its other answers (header, wrapped rows) are still used.
+            problem = field_list_problem(grid, title + header)
+            if not problem and header and not named_field_header(grid, title):
+                problem = "the header row holds column names, so the rows are records"
+            if problem:
+                layout, corrected = "grid", f"layout 'key-value' overruled: {problem}"
+                if not header:      # its 0 meant "a field list has no header": the rules' header stands
+                    title, header = rules["titleRows"], rules["headerRows"]
         cont = []
         for v in reply.get("continuationRows") or []:
             m = re.search(r"\d+", str(v))
@@ -367,11 +421,12 @@ def check_meaning(reply, grid, rules):
             groups = []
     except ValueError as ex:
         return None, str(ex)
-    if "groupRows" not in reply:
+    if "groupRows" not in reply or corrected:     # (a field-list answer has no group rows)
         groups = list(rules["groups"])
     return {"titleRows": title, "headerRows": header, "layout": layout,
             "continuations": sorted(set(cont)),
-            "groups": {r: rules["groups"].get(r, 0) for r in sorted(set(groups) - set(cont))}}, None
+            "groups": {r: rules["groups"].get(r, 0) for r in sorted(set(groups) - set(cont))},
+            "corrected": corrected}, None
 
 
 def assemble(grid, title_rows, header_rows, layout, continuations, groups=()):

@@ -20,7 +20,7 @@ def image_markdown(e):
         f"**[{what}{' - ' + e['title'] if e['title'] else ''}]** ({e['file']})"]
     if e["description"]:
         parts.append(e["description"])
-    text = e["ocrText"] or e["visibleText"]
+    text = "" if e.get("ocrInPdfText") else (e["ocrText"] or e["visibleText"])   # PDF text: in document.md already
     if text:
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         parts.append("Text in the image: " + " / ".join(lines)[:1500])

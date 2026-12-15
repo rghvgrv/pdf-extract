@@ -12,13 +12,14 @@ from pdf_extract.analysis import group_pages
 from pdf_extract.charts import vector_chart, vector_charts
 from pdf_extract.cleanup import fix_table_captions
 from pdf_extract.config import MAX_PROMPT_TOKENS
+from pdf_extract.llm import close_cut_json, parse_json_reply
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.merge import continues_on
 from pdf_extract.tables.output import TABLE_CHUNK_CHARS, table_chunks
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.recover import table_footnotes
 from pdf_extract.text import fit_tokens, token_estimate
-from pdf_extract.watermarks import detect_watermarks
+from pdf_extract.watermarks import detect_watermarks, trim_residue
 
 PDF = Path(__file__).parent / "Doc" / "sample-tables.pdf"
 
@@ -262,6 +263,23 @@ def test_vector_charts():
     assert len(got) == 5
 
 
+def test_cut_json():
+    """A model answer cut at the token limit keeps its complete facts."""
+    cut = '{"summary": "ok", "keyFacts": [{"field": "a", "value": "1"}, {"field": "b", "val'
+    assert close_cut_json(cut) == {"summary": "ok", "keyFacts": [{"field": "a", "value": "1"}]}
+    assert "raw" in parse_json_reply(cut)          # table layout answers: a cut one fails, nothing cached
+    assert close_cut_json("not json") is None
+
+
+def test_watermark_residue():
+    """A tiled watermark's dashes and cut words go, real text and its dashes stay."""
+    near = {"Do", "Not", "Pay", "Sample", "Sa", "S"}
+    assert trim_residue("- - - - - Samp PART C - COMPLEX TABLES", near) == "PART C - COMPLEX TABLES"
+    assert trim_residue("o - - - - - Sa", near) == ""
+    assert trim_residue("Total due - see note", near) == "Total due - see note"
+    assert trim_residue("Amount to Pay", near) == "Amount to Pay"     # whole word: strip_words decides
+
+
 def test_llm_budget():
     """Number-heavy table text is split so no text-model call overflows the context."""
     rows = "\n".join(f"| {i} | {i * 1234.56:,.2f} | \u2713 |" for i in range(3000))
@@ -271,7 +289,57 @@ def test_llm_budget():
     assert token_estimate(fit_tokens(rows, 1000)) <= 1000
 
 
+def test_invoice_lines_not_field_list():
+    """A 4-column list of invoice lines stays a grid even when the vision model
+    calls it a field list (it used to come out as Field | Value pairs)."""
+    from pdf_extract.config import Settings
+    from pdf_extract.tables import read as read_mod
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    y = 80
+
+    def right(x, text):
+        page.insert_text((x - pymupdf.get_text_length(text, fontname="helv", fontsize=9), y), text,
+                         fontname="helv", fontsize=9)
+
+    for x, t in ((460, "Quantity"), (534, "Unit Price"), (590, "Amount")):
+        right(x, t)
+    page.insert_text((40, y), "Description", fontname="helv", fontsize=9)
+    y += 11
+    for date in ("2026-02-23", "2026-02-25", "2026-02-27"):
+        page.insert_text((40, y), "Waste/Recycling Overage 03/20", fontname="helv", fontsize=9)
+        right(460, "1.0000")
+        right(590, "$49.38")
+        y += 11
+        page.insert_text((40, y), f"Extra Yardage From {date}", fontname="helv", fontsize=9)
+        y += 11
+    page.insert_text((40, y), "Recycling Service 04/01-04/30", fontname="helv", fontsize=9)
+    right(460, "632.0000")
+    right(534, "$9.06")
+    right(590, "$5,725.92")
+    info = {"segs": collect_segments(page), "fills": page_fills(page), "ruled": []}
+    ask = read_mod.ask_table_meaning
+    # the wrong layout, with the wrapped lines right (R3, R5, R7); headerRows 0 is what
+    # the prompt asks for with a field list: the rules' header must stand then
+    for header in (1, 0):
+        read_mod.ask_table_meaning = lambda p, g, r: ({"titleRows": 0, "headerRows": header, "layout": "key-value",
+                                                       "continuationRows": [3, 5, 7], "groupRows": []}, None)
+        try:
+            ctx = {"wm": {}, "run": None, "settings": Settings(table_llm="always"), "page": lambda n: info,
+                   "llm_down": False}
+            t = read_table(page, 1, pymupdf.Rect(36, 68, 596, y + 4), ctx)
+        finally:
+            read_mod.ask_table_meaning = ask
+        assert t["layout"]["layout"] == "grid" and t["llm"].get("corrected"), t["llm"]
+        assert t["columns"] == ["Description", "Quantity", "Unit Price", "Amount"], t["columns"]
+        assert t["rows"][0] == ["Waste/Recycling Overage 03/20 Extra Yardage From 2026-02-23", "1.0000", "", "$49.38"]
+        assert t["rows"][-1] == ["Recycling Service 04/01-04/30", "632.0000", "$9.06", "$5,725.92"], t["rows"]
+
+
 if __name__ == "__main__":
+    test_cut_json()
+    test_watermark_residue()
     test_llm_budget()
     test_vector_charts()
     test_embedded_page()
@@ -279,4 +347,5 @@ if __name__ == "__main__":
     test_table_chunks()
     test_caption_split_across_pages()
     test_continuation_needs_same_caption()
+    test_invoice_lines_not_field_list()
     print("all checks passed")

@@ -49,6 +49,7 @@ Ollama does not fail when a prompt is too long: it silently cuts it. So the text
   - text <= 6,092 tokens, or `--fast`: **1 call**
   - longer: **1 call per page group + 1 final call**. The final call sees the outline, PDF properties / logos / bookmarks, the part summaries (up to 35 % of the budget) and the start of the text, trimmed to fit by `text.fit_tokens()`.
 - If a prompt still comes out larger than planned, the run logs `prompt larger than planned, its end may be cut`.
+- **Answers cut at the 1,500-token limit** (many key facts): `llm.close_cut_json()` keeps the answer up to its last complete value instead of dropping the whole reply, and the run logs it. The prompts also ask for at most 15 key facts, one value each, so facts can be checked against the text; the 7B model doesn't always keep to the limit.
 
 ## Maximum tokens per document
 

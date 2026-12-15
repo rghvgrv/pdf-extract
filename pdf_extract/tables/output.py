@@ -87,7 +87,8 @@ def table_chunks(tables, source):
         head = f"{t['caption'] or f'Table {i}'}\n(table from {source}, page {pages})"
         notes = "\n".join(t.get("footnotes", []))
         notes = f"\n\nNotes:\n{notes}" if notes else ""
-        budget = TABLE_CHUNK_CHARS - len(head) - len(notes) - len(table_to_markdown(t["columns"], []))
+        # room for " - part 12 of 34" and the blank line after the heading
+        budget = TABLE_CHUNK_CHARS - len(head) - 20 - len(notes) - len(table_to_markdown(t["columns"], []))
         parts, size = [[]], 0
         for r in t["rows"]:
             line = len(" | ".join(map(str, r))) + 5          # this row's markdown line

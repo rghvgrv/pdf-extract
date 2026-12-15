@@ -52,12 +52,15 @@ def read_table(page, page_no, box, ctx):
                 changed = [k for k in ("titleRows", "headerRows", "layout", "groups") if answer[k] != rules[k]]
                 if answer["continuations"]:
                     changed.append("continuationRows")
+                corrected = answer.pop("corrected", None)
                 decision.update(answer)
                 llm.update(status="used", changed=changed)
+                if corrected:
+                    llm["corrected"] = corrected
     confidence = "high"
     if rules["uncertain"]:
         if llm["status"] == "used":
-            confidence = "high" if not llm.get("changed") else "medium"
+            confidence = "high" if not llm.get("changed") and not llm.get("corrected") else "medium"
         else:
             confidence = "low"
             flags += rules["uncertain"]

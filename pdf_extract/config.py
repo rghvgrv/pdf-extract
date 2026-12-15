@@ -14,8 +14,8 @@ from docling_core.types.doc import DocItemLabel
 HERE = Path(__file__).resolve().parent.parent
 INPUT_FOLDER = HERE / "Doc"
 # one PDF to run when no path is given on the command line; None = every PDF in INPUT_FOLDER.
-# Any path works, e.g. Path(r"D:\docs\report.pdf")
-INPUT_PDF = HERE / "Doc" / "table_structures_test.pdf"
+# Paste the full path between the quotes; keep the r in front (backslashes stay as typed).
+INPUT_PDF = r"D:\PythonProjects\PDF_Extract\Doc\table_structures_test.pdf"
 OUTPUT_ROOT = HERE / "output"
 # PaddleOCR language code: en, de, fr, es, it...
 DEFAULT_LANGUAGE = "en"
@@ -146,7 +146,7 @@ TABLE_LLM_MODEL = VISION_MODEL
 TABLE_LLM_MAX_ROWS = 40           # rows shown to the model
 TABLE_LLM_IMAGE_MAX_SIDE = 1280   # px
 TABLE_LLM_CACHE = OUTPUT_ROOT / ".table_llm_cache"
-TABLE_LLM_PROMPT_VERSION = "3"
+TABLE_LLM_PROMPT_VERSION = "4"
 # Drawn lines (borders, rules, edges of shaded areas)
 VECTOR_SNAP = 2.0                 # pt: lines closer than this are the same line
 VECTOR_JOIN = 3.0                 # pt: gaps up to this inside one line are closed

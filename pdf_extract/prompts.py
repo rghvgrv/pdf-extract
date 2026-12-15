@@ -39,9 +39,10 @@ SECTION_PROMPT = """Below is one part of a longer document. Return ONLY JSON:
 
 summary: 2-4 sentences on what this part says (facts, results, amounts,
 obligations, decisions), in the document's language.
-keyFacts: names of people and organisations, IDs and reference numbers, dates,
-amounts and prices, addresses, contact details, terms - each value copied
-exactly as written. "page" is the number of the nearest [Page N] line above it.
+keyFacts: at most 15, the most important: names of people and organisations,
+IDs and reference numbers, dates, amounts and prices, addresses, contact details,
+terms. One value per fact, copied exactly as written - no lists, no descriptions.
+"page" is the number of the nearest [Page N] line above it.
 Use only what is in the text.
 
 Document part:
@@ -67,8 +68,9 @@ Return ONLY JSON with exactly these keys:
 - shortSummary: one sentence. summary: one paragraph covering the WHOLE
   document - use the PART SUMMARIES when they are given.
 - keyPoints: 3-8 short points a reader must know (amounts, dates, results).
-- keyFacts: names, IDs, dates, amounts, addresses, contacts, copied exactly,
-  with the page from the nearest [Page N] line.
+- keyFacts: at most 15: names, IDs, dates, amounts, addresses, contacts. One
+  value per fact, copied exactly - no lists, no descriptions - with the page
+  from the nearest [Page N] line.
 - Use only information in the document. Leave a field empty rather than guess.
 
 Document:
@@ -89,7 +91,10 @@ Answer these questions about the table. Return ONLY JSON:
 - headerRows: how many rows after the title rows are column headers. 0 if there are none,
   for example a list of fields with labels on the left and their values on the right.
 - layout: "key-value" if every row is a label with its value beside it (labels down the
-  left; possibly two label/value pairs per row), otherwise "grid".
+  left such as "Name", "Date", "Address"; possibly two label/value pairs per row),
+  otherwise "grid". A list of records with the same columns in every row (invoice or
+  order lines: description, quantity, price, amount; transactions; items) is always
+  "grid", even with 2 or 4 columns.
 - continuationRows: the numbers of rows (e.g. 7 for R7) that are not a new record but the
   wrapped next line of the row above. [] if there are none.
 - groupRows: the numbers of rows below the header that are a heading for the rows under
