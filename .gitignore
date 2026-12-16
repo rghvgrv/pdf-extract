@@ -20,3 +20,4 @@ e2e/.data/
 ui/web/test-results/
 ui/web/playwright-report/
 ui/web/*.tsbuildinfo
+.mineru/

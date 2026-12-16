@@ -1,8 +1,8 @@
 """M0 preflight: check the machine before building the UI (standard library only).
 
-Runs checks 1 to 10 of IMPLEMENTATION_PLAN.md section 1.1, prints a PASS / WARN / FAIL
+Runs checks 1 to 11 of IMPLEMENTATION_PLAN.md section 1.1, prints a PASS / WARN / FAIL
 table and writes it to ui/NOTES.md under "Preflight". Exit code 1 if any check is not PASS.
-Ollama, models and Node are optional at run time, so they report WARN; the rest FAIL.
+Ollama, models, Node and MinerU are optional at run time, so they report WARN; the rest FAIL.
 """
 import ast
 import json
@@ -150,11 +150,23 @@ def check_git():
     return ("FAIL" if problems else "PASS"), "; ".join(problems) or f"clean, on `{branch}`", fix
 
 
+def check_mineru():
+    fix = "Install as in IMPLEMENTATION_PLAN.md 8.1 (uv venv .mineru --python 3.12, then mineru>=4.0,<5)"
+    exe = ROOT / ".mineru" / ("Scripts/mineru-kit.exe" if sys.platform == "win32" else "bin/mineru-kit")
+    if not exe.exists():
+        return "WARN", f"{exe.relative_to(ROOT)} not found", fix
+    code, out = run([str(exe), "version", "--json"])
+    if code != 0:
+        return "WARN", last_line(out), fix
+    version = json.loads(out[out.index("{"):])["mineru_version"]
+    return ("PASS" if version.startswith("4.") else "WARN"), f"MinerU {version}", fix
+
+
 CHECKS = [
     ("Python", check_python), ("uv", check_uv), ("Project environment", check_sync),
     ("Baseline tests", check_tests), ("Ollama installed", check_ollama_installed),
     ("Ollama running", check_ollama_running), ("Models", check_models),
-    ("Node.js", check_node), ("Disk", check_disk), ("Git", check_git),
+    ("Node.js", check_node), ("Disk", check_disk), ("Git", check_git), ("MinerU", check_mineru),
 ]
 
 
