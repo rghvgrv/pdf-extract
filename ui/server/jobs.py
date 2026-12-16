@@ -128,7 +128,9 @@ class JobManager:
 
     def view(self, job):
         if job and self.active and self.active["id"] == job["id"]:
-            job = {**job, "worker_not_responding": self.active.get("stale", False)}
+            stale = self.active.get("stale", False)
+            silent = round(time.time() - self.worker["heartbeat"]) if stale and self.worker else None
+            job = {**job, "worker_not_responding": stale, "worker_silent_s": silent}
         return job
 
     def transition(self, job_id, **fields):

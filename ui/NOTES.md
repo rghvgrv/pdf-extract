@@ -98,3 +98,30 @@ New metadata: embedded-images-tables 1/1 tables and 1/1 charts with `bbox`; samp
 | `uv run python -m ui` | PASS: `TCP 127.0.0.1:8765 LISTENING`; `http://127.0.0.1:8765/api/memory` → 200; the LAN address (192.168.x) on port 8765 → connection refused |
 | Fast run of `table_structures_test.pdf` through the API vs CLI `--no-llm --no-vision` | PASS: `document.json` identical apart from `processing` and `file.filePath` (upload path); 23 tables |
 | `uv run python test_extract_pdfs.py` | PASS: `all checks passed` |
+
+## M2 frontend
+
+### Spec vs code, decisions (rule 11)
+
+- **Stack versions:** React 18.3, Vite 8, TypeScript 7, `react-router-dom` 7 (the 6.x line has open high-severity advisories; 7 keeps the same `BrowserRouter`/`Routes` API, and `npm audit` shows 0 vulnerabilities), `pdfjs-dist` 6.5 with its worker bundled from the package (no CDN), `react-markdown` 10 + `remark-gfm` 4.
+- **`ui/web/dist` is committed** (section 3), `node_modules/` is not. `python -m ui` serves `dist`, so Node is not needed to run the app.
+- **Backend additions for the UI:** `GET /api/limits` (`cancel_grace_s`, `max_upload_mb`, `heartbeat_stale_s`) so the cancel dialog can name the grace period; `GET /api/jobs/:id/files` (output files written so far) for Open partial results when `document.json` is missing; `worker_silent_s` on the job view for the worker notice; `--data-dir` / `--output-root` on `python -m ui` for the e2e server; `.js`/`.mjs` registered as `text/javascript` because Windows can map them to `text/plain` from the registry, which breaks module scripts.
+- **Test-only memory probe:** with `PDF_UI_TEST_HOOKS=1`, `POST /api/test/memory {available_gb, sustain_s}` fakes the available-RAM reading (null restores the real one) and the sustain time. It does not exist without the variable.
+- **One upload per request:** Start posts each file on its own, so a `422` lands on its own file and a `409` stops at that file. The memory dialog then resubmits the rest with the suggested preset (and `suggested_overrides`) or with `force`.
+- **Memory dialog on this laptop:** about 2.6 GB is usually available and Fast is estimated at 3.5 GB until 3 runs calibrate it, so the dialog appears on most starts. It says so, and explains that Start anyway is usually fine because a run short of memory stops at the next stage and keeps its files.
+- **Cancel during stage 1:** the dialog adds that reading the PDF cannot be interrupted, and that the worker is stopped by force after `cancel_grace_s` (20 s), so the next run reloads its models.
+- **Fast with picture OCR off is stored as preset `custom`** (overrides differ from the preset), so the Run header shows Custom for a Use Fast without picture OCR start.
+- **Advanced → Table LLM:** auto/always need the vision model, so they are disabled unless the settings have `vision` on.
+- **PDF viewer:** pages render lazily when near the view (IntersectionObserver), thumbnails at 90 px width; zoom starts at fit-to-width. `goToPage(n)` scrolls the page pane.
+- **e2e layout:** the tests live in `e2e/` (section 2); `ui/web/playwright.config.ts` points `NODE_PATH` at `ui/web/node_modules` so they resolve `@playwright/test`. The config starts its own server on port 8766 with a fresh data folder under `e2e/.data/` (ignored by git), so the tests never touch `ui_data/`. Run: `cd ui/web && npx playwright test`.
+- **Ollama-stopped check** is a Playwright test that rewrites the `/api/setup` answer (Ollama not running, both models missing) instead of stopping the real Ollama.
+
+### Done when (2026-12-17)
+
+| Check | Result |
+| --- | --- |
+| `npm run build` in `ui/web` | PASS: `tsc -b` with no errors, then `vite build`; `ui/web/dist` holds `index.html`, the app bundle (820 kB, 251 kB gzip), the CSS and the pdf.js worker |
+| `npx playwright test` (6.4) | PASS: 9 passed, 2.1 min, one worker: Fast sample-tables → 100 % and 29 tables (1.6 min); Results 29 table cards and Go to page; zip holds `document.md`; UI cancel (dialog, Cancelling… disabled, Cancelled, Retry → new job); queued cancel at once; setup panel models and no model selector; memory dialog Use Fast (stored as `custom`, OCR off, not forced) and Start anyway (`forced`); amber low-memory banner; Ollama stopped |
+| Ollama stopped → only Fast selectable | PASS: Playwright test 9 (setup answer rewritten): "not running" shown, the `ollama serve` command with Copy, Fast enabled, Standard and Full disabled |
+| `uv run pytest tests/ui` (backend after the UI additions) | PASS: 28 passed, 1 skipped (MinerU cancel placeholder for M4), 17 min 57 s |
+| `uv run python test_extract_pdfs.py` | PASS: `all checks passed` |

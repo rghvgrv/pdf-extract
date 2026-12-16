@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -26,6 +27,10 @@ from ui.server.jobs import TERMINAL, Conflict, JobManager
 from ui.server.schemas import JobRequest, RetryRequest
 from ui.server.store import Store
 from ui.server.worker import TEST_HOOKS
+
+# Windows can map .js / .mjs to text/plain from the registry; module scripts need a JS type
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
 
 PASSWORD_MESSAGE = "the PDF is password protected - remove the password and run again"
 
@@ -97,6 +102,22 @@ def create_app(data_dir=None, output_root=None):
     def memory_state():
         return {"state": manager.mem.state, "available_gb": round(memory.available_gb(), 2),
                 "queue_paused": manager.mem.state != "normal"}
+
+    @app.get("/api/limits")
+    def limits():
+        return {"cancel_grace_s": config.CANCEL_GRACE_S, "max_upload_mb": config.MAX_UPLOAD_MB,
+                "heartbeat_stale_s": config.HEARTBEAT_STALE_S}
+
+    if os.environ.get(TEST_HOOKS) == "1":       # end-to-end tests only: a fake memory probe
+        real_available = memory.available_gb
+
+        @app.post("/api/test/memory")
+        def test_memory(body: dict):
+            gb = body.get("available_gb")
+            memory.available_gb = real_available if gb is None else (lambda: float(gb))
+            if body.get("sustain_s") is not None:
+                config.MEMORY_SUSTAIN_S = float(body["sustain_s"])
+            return {"available_gb": memory.available_gb(), "sustain_s": config.MEMORY_SUSTAIN_S}
 
     @app.get("/api/presets")
     def get_presets():
@@ -247,6 +268,11 @@ def create_app(data_dir=None, output_root=None):
         if not path.exists():
             raise HTTPException(404, "no document.json yet")
         return FileResponse(path, media_type="application/json")
+
+    @app.get("/api/jobs/{job_id}/files")
+    def file_list(job_id: str, engine: str = None):
+        base = output_dir(job_or_404(job_id), engine)
+        return sorted(f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file())
 
     @app.get("/api/jobs/{job_id}/files/{path:path}")
     def files(job_id: str, path: str, engine: str = None):

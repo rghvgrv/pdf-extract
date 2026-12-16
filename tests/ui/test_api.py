@@ -59,6 +59,10 @@ def test_run_stream_and_export(client):
     for bad in ("../../x", "..%2F..%2Fx", "%2E%2E/%2E%2E/jobs.sqlite"):
         assert client.get(f"/api/jobs/{job['id']}/files/{bad}").status_code == 404, bad
     assert client.get(f"/api/jobs/{job['id']}/document").json()["tables"][0]["rows"] > 0
+    listed = client.get(f"/api/jobs/{job['id']}/files").json()
+    assert "document.md" in listed and "tables/table_1.csv" in listed
+    assert client.get("/api/limits").json()["cancel_grace_s"] == config.CANCEL_GRACE_S
+    assert client.get("/api/nothing-here").status_code == 404           # unknown API paths are not the SPA
     # the same file and settings again: the finished job, not a new run
     dup = upload(client)[0]
     assert dup["duplicate_of"] == job["id"]

@@ -1,0 +1,234 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { api, Job } from "../api";
+import { Copy, Grid } from "../components";
+import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
+
+interface TableEntry { tableNumber: number; pages: string; caption: string; columns: string[]; rows: number;
+  confidence: string; llm?: { status?: string }; csv: string; json: string }
+interface ChartEntry { chartNumber: number; page: number; title: string; chartType: string; estimated: boolean;
+  csv: string; json: string }
+interface ImageEntry { file: string; page: number; status: string; kind: string | null; description: string;
+  ocrText: string; title: string }
+interface Doc { tables: TableEntry[]; charts: ChartEntry[]; images: ImageEntry[] }
+interface DataFile { columns: string[]; data: Record<string, unknown>[] }
+
+const TABS = ["Markdown", "Tables", "Charts", "Images", "Analysis"] as const;
+type Tab = typeof TABS[number];
+
+const firstPage = (pages: string) => parseInt(String(pages), 10) || 1;
+
+export default function Results() {
+  const { id = "" } = useParams();
+  const [job, setJob] = useState<Job | null>(null);
+  const [doc, setDoc] = useState<Doc | null>(null);
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [tab, setTab] = useState<Tab>("Markdown");
+  const [left, setLeft] = useState(45);
+  const viewer = useRef<PdfViewerHandle>(null);
+  const split = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.job(id).then(setJob);
+    fetch(`/api/jobs/${id}/document`).then((r) => (r.ok ? r.json() : null)).then(setDoc);
+    fetch(`/api/jobs/${id}/files`).then((r) => (r.ok ? r.json() : [])).then(setFiles);
+  }, [id]);
+
+  const drag = (e: React.PointerEvent) => {
+    const box = split.current?.getBoundingClientRect();
+    if (!box) return;
+    const move = (m: PointerEvent) => setLeft(Math.min(80, Math.max(20, ((m.clientX - box.left) / box.width) * 100)));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    e.preventDefault();
+  };
+  const go = (n: number) => viewer.current?.goToPage(n);
+
+  if (!job) return <p className="muted">Loading…</p>;
+  return (
+    <div className="results">
+      <header className="results-head">
+        <div>
+          <h1>{job.filename}</h1>
+          <p className="muted"><Link to={`/jobs/${id}`}>Run details</Link>
+            {job.status !== "done" && " · partial results: the run did not finish"}</p>
+        </div>
+        {doc && <ExportMenu id={id} doc={doc} />}
+      </header>
+      <div className="split" ref={split}>
+        <div className="pane" style={{ width: `${left}%` }}>
+          <PdfViewer ref={viewer} url={`/api/jobs/${id}/pdf`} />
+        </div>
+        <div className="handle" onPointerDown={drag} role="separator" aria-orientation="vertical"
+          aria-label="Resize the panes" />
+        <div className="pane right">
+          {!doc ? <Partial id={id} files={files} /> : (
+            <>
+              <div className="tabs" role="tablist">
+                {TABS.map((t) => (
+                  <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""}
+                    onClick={() => setTab(t)}>{t}{t === "Tables" ? ` (${doc.tables.length})` : ""}
+                    {t === "Charts" ? ` (${doc.charts.length})` : ""}</button>
+                ))}
+              </div>
+              <div className="tab-body">
+                {tab === "Markdown" && <MarkdownTab id={id} />}
+                {tab === "Tables" && doc.tables.map((t) => <TableCard key={t.tableNumber} id={id} t={t} go={go} />)}
+                {tab === "Tables" && !doc.tables.length && <p className="muted">No tables found.</p>}
+                {tab === "Charts" && doc.charts.map((c) => <ChartCard key={c.chartNumber} id={id} c={c} go={go} />)}
+                {tab === "Charts" && !doc.charts.length && <p className="muted">No charts found.</p>}
+                {tab === "Images" && <Images id={id} images={doc.images} go={go} />}
+                {tab === "Analysis" && <Analysis id={id} />}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ExportMenu({ id, doc }: { id: string; doc: Doc }) {
+  const f = (p: string) => api.file(id, p);
+  return (
+    <details className="menu">
+      <summary className="button">Export</summary>
+      <div className="menu-items">
+        <a href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
+        {["document.md", "document.json", "analysis.json", "table_chunks.jsonl"].map((p) => (
+          <a key={p} href={f(p)} download>{p}</a>))}
+        {doc.tables.map((t) => <a key={t.csv} href={f(t.csv)} download>{t.csv}</a>)}
+        {doc.charts.map((c) => <a key={c.csv} href={f(c.csv)} download>{c.csv}</a>)}
+      </div>
+    </details>
+  );
+}
+
+function Partial({ id, files }: { id: string; files: string[] | null }) {
+  if (files === null) return <p className="muted">Loading…</p>;
+  if (!files.length) return <p className="muted">The run stopped before it wrote any files.</p>;
+  return (
+    <div className="tab-body">
+      <p>The run stopped before <code>document.json</code> was written. Files written so far:</p>
+      <ul>{files.map((p) => <li key={p}><a href={api.file(id, p)} target="_blank" rel="noreferrer">{p}</a></li>)}</ul>
+    </div>
+  );
+}
+
+function MarkdownTab({ id }: { id: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const [raw, setRaw] = useState(false);
+  useEffect(() => { api.text(id, "document.md").then(setText).catch(() => setText("")); }, [id]);
+  if (text === null) return <p className="muted">Loading…</p>;
+  return (
+    <div>
+      <div className="row">
+        <label><input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> Raw text</label>
+        <Copy text={text} />
+      </div>
+      {raw ? <pre className="raw">{text}</pre> : (
+        <div className="markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+            img: ({ src, alt }) => <img alt={alt || ""} src={typeof src === "string" && !/^[a-z]+:|^\//i.test(src)
+              ? api.file(id, src) : src} />,
+          }}>{text}</ReactMarkdown>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useData(id: string, path: string) {
+  const [data, setData] = useState<DataFile | null>(null);
+  useEffect(() => { api.json<DataFile>(id, path).then(setData).catch(() => undefined); }, [id, path]);
+  return data;
+}
+
+function TableCard({ id, t, go }: { id: string; t: TableEntry; go: (n: number) => void }) {
+  const data = useData(id, t.json);
+  const merged = /[-,]/.test(String(t.pages));
+  const llm = t.llm?.status && t.llm.status !== "not needed";
+  return (
+    <article className="card" data-testid="table-card">
+      <header>
+        <strong>Table {t.tableNumber} · page{merged ? "s" : ""} {t.pages} · {t.rows} × {t.columns.length}</strong>
+        <span className={`badge conf-${t.confidence}`}>{t.confidence}</span>
+        {merged && <span className="badge">merged across pages</span>}
+        {llm && <span className="badge">layout checked by LLM</span>}
+      </header>
+      {t.caption && <p className="caption">{t.caption}</p>}
+      {data ? <Grid columns={data.columns} rows={data.data} /> : <p className="muted">Loading…</p>}
+      <div className="row">
+        <button type="button" className="small-btn" onClick={() => go(firstPage(t.pages))}>Go to page</button>
+        <a className="small-btn button" href={api.file(id, t.csv)} download>Download CSV</a>
+      </div>
+    </article>
+  );
+}
+
+function ChartCard({ id, c, go }: { id: string; c: ChartEntry; go: (n: number) => void }) {
+  const data = useData(id, c.json);
+  return (
+    <article className="card">
+      <header>
+        <strong>{c.title || `Chart ${c.chartNumber}`}</strong>
+        <span className="badge">{c.chartType.replace(/_/g, " ")}</span>
+        <span className="muted small">page {c.page}</span>
+        {c.estimated && <span className="badge conf-medium">estimated</span>}
+      </header>
+      {data ? <Grid columns={data.columns} rows={data.data} /> : <p className="muted">Loading…</p>}
+      <div className="row">
+        <button type="button" className="small-btn" onClick={() => go(c.page)}>Go to page</button>
+        <a className="small-btn button" href={api.file(id, c.csv)} download>Download CSV</a>
+      </div>
+    </article>
+  );
+}
+
+function Images({ id, images, go }: { id: string; images: ImageEntry[]; go: (n: number) => void }) {
+  const shown = images.filter((i) => i.file && i.status === "ok");
+  if (!shown.length) return <p className="muted">No images kept.</p>;
+  return (
+    <div className="images">
+      {shown.map((im) => (
+        <figure key={im.file} className="card">
+          <a href={api.file(id, im.file)} target="_blank" rel="noreferrer" title="Open full size">
+            <img src={api.file(id, im.file)} alt={im.title || im.description || im.file} loading="lazy" />
+          </a>
+          <figcaption className="small">
+            <strong>{im.kind ? im.kind.replace(/_/g, " ") : "image"}</strong> · page {im.page}
+            {im.description && <p>{im.description}</p>}
+            {im.ocrText && <p className="muted">OCR: {im.ocrText.slice(0, 200)}</p>}
+            <button type="button" className="small-btn" onClick={() => go(im.page)}>Go to page</button>
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+function Analysis({ id }: { id: string }) {
+  const [a, setA] = useState<Record<string, any> | null | undefined>(undefined);
+  useEffect(() => { api.json<Record<string, any>>(id, "analysis.json").then(setA).catch(() => setA(null)); }, [id]);
+  if (a === undefined) return <p className="muted">Loading…</p>;
+  if (!a || !Object.keys(a).length || a.error) {
+    return <p className="muted">Not available: the text model was off for this run, or it failed.</p>;
+  }
+  return (
+    <div className="analysis">
+      {a.title && <h2>{a.title}</h2>}
+      <p className="muted">{[a.documentType, a.issuer, a.date].filter(Boolean).join(" · ")}</p>
+      {a.summary && <p>{a.summary}</p>}
+      {Array.isArray(a.keyFacts) && a.keyFacts.length > 0 && (
+        <table className="grid">
+          <thead><tr><th>Field</th><th>Value</th><th>Pages</th></tr></thead>
+          <tbody>{a.keyFacts.map((k: any, i: number) => (
+            <tr key={i}><td>{k.field}</td><td>{k.value}</td><td>{(k.pages || []).join(", ")}</td></tr>))}</tbody>
+        </table>
+      )}
+    </div>
+  );
+}

@@ -14,3 +14,9 @@ baseline/
 # UI runtime data and frontend packages, never committed
 ui_data/
 ui/web/node_modules/
+
+# end-to-end test runs
+e2e/.data/
+ui/web/test-results/
+ui/web/playwright-report/
+ui/web/*.tsbuildinfo
