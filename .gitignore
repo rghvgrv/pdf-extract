@@ -7,3 +7,6 @@ output/
 
 # input PDFs: the three test PDFs stay tracked, anything new added here is ignored
 Doc/
+
+# M0 reference outputs for the UI build, never committed
+baseline/
