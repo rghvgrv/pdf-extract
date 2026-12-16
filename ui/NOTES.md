@@ -61,3 +61,40 @@ First run (before the fixes): checks 1 to 9 PASS, check 10 FAIL (untracked `IMPL
 | Outputs vs `baseline/` (run `output/2026-12-16_22-33-28`) | IDENTICAL for all 3 PDFs: `document.json` ignoring `processing`/`bbox`/`parts`/`spans`; `document.md`, `table_chunks.jsonl`, `analysis.json`, `charts/` and table CSVs byte-identical; table JSON identical apart from the new `spans`, `gridHeaderRows` |
 
 New metadata: embedded-images-tables 1/1 tables and 1/1 charts with `bbox`; sample-tables 29/29 tables with `bbox`, 16 with `spans`; table_structures_test 23/23 with `bbox`, 7 with `spans`, table 17 merged from pages 8 and 9 with parts (rowStart 0, 44 rows) and (rowStart 44, 41 rows) = 85 rows.
+
+## M2 backend
+
+### Spec vs code, decisions (rule 11)
+
+- **Engine:** only `docling` is accepted until M4; `mineru` and `both` get `422`. `mineru` in `/api/setup` is a placeholder (`installed: false`) until M4 adds the probe from 8.5. The 5.8 test "cancel during the fake MinerU run" needs the MinerU runner, so it is a skipped placeholder in `tests/ui/test_cancel.py` until M4.
+- **Output folder name:** the pipeline names the output folder after the PDF's parent folder. Uploads live in `ui_data/uploads/<job_id>/`, so a UI run writes `ui_<time>_<id8>/<job_id>_<pdf name>/`. Values are unaffected.
+- **`file.filePath`** in `document.json` is the uploaded copy's path. The "same `document.json` as the CLI" check therefore ignores `file.filePath` as well as `processing`.
+- **Start anyway:** 5.7 lets the user start a held job, but 5.4 has no route for it. Added `POST /api/jobs/{id}/start` (sets `forced`).
+- **Retry** creates the job without the submit gate; the dispatch gate still holds it when memory is short.
+- **Disk:** below `DISK_MIN_FREE_GB` → `507`; below `DISK_WARN_GB` → `409 needs_confirm` like memory ("memory or disk estimate does not fit").
+- **409 body:** `suggested_preset` plus `suggested_overrides` (`{"ocr": false}` when nothing fits: "Fast with picture OCR off").
+- **Models cannot be overridden** in a job request (`text_model`, `vision_model` → `422`), per 4.4.
+- **Time left without history:** 5.6 defines `eta_seconds` only from the median of 3+ past runs. Before that, it is extrapolated from progress (`elapsed × (1 − p) / p` once p ≥ 5 %), else `null`.
+- **Memory states:** sampled only while a job runs or jobs are queued (not while idle), so a paused queue resumes after memory recovers as soon as a job is waiting.
+- **Heartbeat stale** shows as `worker_not_responding: true` on the active job (API and `job` events) and `not_responding_at` in diagnostics. There is no job-row column for it.
+- **Ollama unload** runs in the manager before the job's final `job` event, so its warnings reach the event stream. It waits at most 5 s per model.
+- **One manager thread** handles worker messages, crash detection, forced cancel, dispatch, memory sampling and idle stop. API calls share its lock, and the SSE stream polls the in-memory event list every 0.25 s.
+- **Worker test hook** (`PDF_UI_TEST_HOOKS=1`, request fields `test_block_s`, `test_block_step`): the worker sleeps at that step's start inside the real pipeline, with no checkpoint. So a forced cancel leaves real partial output.
+- **Telemetry:** FastAPI ships OpenTelemetry hooks (`fastapi.telemetry`, and `opentelemetry-api` as a dependency). They export nothing unless configured, and the app passes `telemetry={... all False, "auto_configure": False}`, so even OTEL environment variables cannot turn them on (rule 5).
+- **Ollama hang:** `setup_check.run` captures command output in a temporary file, not a pipe (M0 finding: `ollama --version` can start a server that inherits the pipe).
+- **Spawned worker:** the spawn method re-imports the parent's main module. Any script that creates the app must keep it under `if __name__ == "__main__":`. `ui/__main__.py` does.
+- **Cancel timing:** Docling's parse (stage 1) has no checkpoint and takes 13 to 160 s on the test PDFs, longer than `CANCEL_GRACE_S` (20 s). A cancel during stage 1 therefore usually ends as a forced cancel, and the next job reloads the models. This is as designed (5.8).
+
+### Measured on the reference laptop
+
+- Fast, `embedded-images-tables.pdf`: worker RSS peak 1.40 GB; Fast, `table_structures_test.pdf`: peak 1.73 GB, end 1.50 GB. Both are well under the Fast estimate of 3.5 GB (`docling` 2.0 + `ocr` 1.0 + margin 0.5), so the starting estimate is conservative. Calibration (5.7 A2) replaces it after 3 runs.
+- With about 2.6 GB available in normal use, Fast (3.5 GB) gets `409 needs_confirm` on this laptop until calibrated or forced. That is the gate working as specified.
+
+### Done when (2026-12-17)
+
+| Check | Result |
+| --- | --- |
+| `uv run pytest tests/` | PASS: 45 passed, 1 skipped (the MinerU cancel placeholder for M4), 25 min 43 s. tests/ui: system check 8, API 5, cancel 6 + 1 skipped, memory 9; tests/test_hooks.py 17 |
+| `uv run python -m ui` | PASS: `TCP 127.0.0.1:8765 LISTENING`; `http://127.0.0.1:8765/api/memory` → 200; the LAN address (192.168.x) on port 8765 → connection refused |
+| Fast run of `table_structures_test.pdf` through the API vs CLI `--no-llm --no-vision` | PASS: `document.json` identical apart from `processing` and `file.filePath` (upload path); 23 tables |
+| `uv run python test_extract_pdfs.py` | PASS: `all checks passed` |

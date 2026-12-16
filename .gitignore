@@ -10,3 +10,7 @@ Doc/
 
 # M0 reference outputs for the UI build, never committed
 baseline/
+
+# UI runtime data and frontend packages, never committed
+ui_data/
+ui/web/node_modules/
