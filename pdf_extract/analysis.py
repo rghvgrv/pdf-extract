@@ -69,16 +69,19 @@ def analyse(pages_md, entries, facts, settings, run):
 
     parts = group_pages(page_texts, MAX_PROMPT_TOKENS)
     replies, summaries, tin, tout = [], [], 0, 0
-    if len(parts) > 1 and settings.full_analysis:
+    loop = len(parts) > 1 and settings.full_analysis
+    planned = len(parts) + 1 if loop else 1
+    if loop:
         for i, (pages, text) in enumerate(parts, 1):
             run.info(
                 f"part {i}/{len(parts)} (pages {page_range(pages)}, {len(text):,} characters) ...")
             data, a, b = ask_llm_json(
-                SECTION_PROMPT.replace("<<TEXT>>", text), run)
+                SECTION_PROMPT.replace("<<TEXT>>", text), run, settings.text_model)
             replies.append(data)
             tin, tout = tin + a, tout + b
             summaries.append({"pages": page_range(pages), "summary": str(
                 data.get("summary") or "").strip()})
+            run.progress(i, planned, "LLM calls")
 
     header = [f"DOCUMENT OUTLINE:\n{outline}"] if outline else []
     if context:
@@ -91,7 +94,8 @@ def analyse(pages_md, entries, facts, settings, run):
     header = "\n\n".join(header) + "\n\nDOCUMENT TEXT (start):\n"
     sample = fit_tokens(header + full_text, MAX_PROMPT_TOKENS)
     analysis, a, b = ask_llm_json(
-        ANALYSIS_PROMPT.replace("<<TEXT>>", sample), run)
+        ANALYSIS_PROMPT.replace("<<TEXT>>", sample), run, settings.text_model)
+    run.progress(planned, planned, "LLM calls")
     analysis["keyFacts"] = merge_facts(replies + [analysis])
     analysis["partSummaries"] = summaries
     return analysis, tin + a, tout + b

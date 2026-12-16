@@ -1,6 +1,6 @@
 """Every tunable value in one place, and the per-run Settings."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from docling_core.types.doc import DocItemLabel
@@ -175,3 +175,6 @@ class Settings:
     llm: bool = True
     full_analysis: bool = True
     table_llm: str = TABLE_LLM        # auto / always / off
+    # Ollama models; read from TEXT_MODEL / VISION_MODEL when the Settings is built
+    text_model: str = field(default_factory=lambda: TEXT_MODEL)
+    vision_model: str = field(default_factory=lambda: VISION_MODEL)

@@ -13,7 +13,7 @@ from pdf_extract.cleanup import CAPTION_START_RE
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
-from pdf_extract.tables.merge import continues_on, merge_tables
+from pdf_extract.tables.merge import continues_on, merge_tables, page_part
 from pdf_extract.tables.recover import (include_header_above, side_by_side, table_footnotes, text_tables)
 
 
@@ -40,7 +40,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         return pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h),
                             max(x for x, *_ in v), max(y for y, *_ in h))
 
-    for number, item in enumerate(docling_items, 1):
+    for number, item in run.each(docling_items, "tables"):
         page_no, rect = item_rect(item, doc)
         try:
             try:
@@ -101,7 +101,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                  "layout": {"layout": "grid", "titleRows": 0, "headerRows": 1, "evidence": []},
                  "method": "Docling's own reading", "grid": {}, "confidence": "low",
                  "flags": ["no grid could be built from the PDF's words and lines - Docling's reading kept"],
-                 "llm": {"status": "not needed"}, "source": "docling", "note": "", "continues": False, "colX": []}
+                 "llm": {"status": "not needed"}, "source": "docling", "note": "", "continues": False, "colX": [],
+                 "spans": None, "gridHeaderRows": None}
         if t is None:
             continue
         try:
@@ -205,6 +206,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         bbox = t["grid"].get("bbox")
         t["footnotes"] = t.pop("notes", []) + \
             (table_footnotes(pdf[t["page"] - 1], bbox, wm, page_info(t["page"])["fills"]) if bbox else [])
+        t["parts"] = [page_part(t)]
     pieces.sort(key=lambda t: (t["page"] or 0, t["top"]))
     tables = []
     for piece in pieces:

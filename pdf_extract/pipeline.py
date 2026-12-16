@@ -10,7 +10,7 @@ import pandas as pd
 import pymupdf
 from docling_core.types.doc import PictureItem, TableItem, TextItem
 
-from pdf_extract.config import (NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL, TABLE_LLM_MODEL, TEXT_MODEL, VISION_MODEL)
+from pdf_extract.config import NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL
 from pdf_extract.runlog import Run, SEP, log, plural
 from pdf_extract.text import make_unique, page_range, save_json, strip_markdown, word_recall
 from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdown, pdf_facts
@@ -56,8 +56,9 @@ def save_table(folder, prefix, number, columns, rows, extra):
                "rowCount": len(rows), "data": [dict(zip(columns, r)) for r in rows]})
 
 
-def process_pdf(pdf_path, run_dir, settings, models, label=""):
-    run = Run(f"{label}{pdf_path.name}")
+def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, should_stop=None):
+    """One PDF. on_event / should_stop: see Run; a cancel raises runlog.Cancelled to the caller."""
+    run = Run(f"{label}{pdf_path.name}", on_event, should_stop)
     paths = make_paths(run_dir, pdf_path)
     started = time.time()
     LLM_USAGE.clear()
@@ -143,7 +144,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
                             **({"fields": t["layout"]["fields"]} if t["layout"].get("fields") else {}),
                             "confidence": t["confidence"], "flags": t["flags"], "llm": t["llm"],
                             "grid": t["grid"], "mergedParts": t["mergedParts"],
-                            "alsoOnPages": t.get("alsoOnPages", []), "footnotes": t.get("footnotes", [])})
+                            "alsoOnPages": t.get("alsoOnPages", []), "footnotes": t.get("footnotes", []),
+                            "spans": t["spans"], "gridHeaderRows": t["gridHeaderRows"]})
             chunks = table_chunks(tables, pdf_path.name)
             with open(paths["out"] / "table_chunks.jsonl", "w", encoding="utf-8") as f:
                 f.writelines(json.dumps(c, ensure_ascii=False) + "\n" for c in chunks)
@@ -266,6 +268,11 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
             for c in quality["toCheck"]:
                 run.warn(f"check {c['what']}: {c['why']}")
 
+    def box(rect):
+        return [round(v, 1) for v in rect] if rect is not None else None
+
+    # entries line up with pictures, one per Docling picture
+    picture_boxes = {id(e): box(item_rect(item, doc)[1]) for e, item in zip(entries, pictures)}
     result = {
         "documentId": facts["sha256"],
         "file": {k: facts[k] for k in ("fileName", "filePath", "fileSizeBytes", "sha256",
@@ -282,13 +289,16 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
                     "confidence": t["confidence"], "flags": t["flags"],
                     "llm": {k: v for k, v in t["llm"].items() if k in ("status", "askedBecause", "reasons", "changed")},
                     "alsoOnPages": t.get("alsoOnPages", []),
-                    "csv": f"tables/table_{i}.csv", "json": f"tables/table_{i}.json"}
+                    "csv": f"tables/table_{i}.csv", "json": f"tables/table_{i}.json",
+                    "bbox": t["grid"].get("bbox"), "parts": t["parts"]}
                    for i, t in enumerate(tables, 1)],
         "charts": [{"chartNumber": i, "page": e["page"], "title": e["title"], "chartType": c["chartType"],
                     "image": e["file"], "estimated": c["estimated"],
-                    "csv": f"charts/chart_{i}.csv", "json": f"charts/chart_{i}.json"}
+                    "csv": f"charts/chart_{i}.csv", "json": f"charts/chart_{i}.json",
+                    "bbox": picture_boxes.get(id(e))}
                    for i, (e, c) in enumerate(charts, 1)],
-        "images": [{k: v for k, v in e.items() if k != "chart"} for e in entries],
+        "images": [{**{k: v for k, v in e.items() if k != "chart"}, "bbox": picture_boxes.get(id(e))}
+                   for e in entries],
         "logos": [e for e in entries if e["status"] == "ok" and e["kind"] == "logo"],
         "signatures": [{"file": s.get("sameImageAs") or s["file"], "page": s["page"], "source": s.get("kindSource"),
                         "evidence": s.get("signatureEvidence", []), "signer": s.get("signer", {}),
@@ -318,10 +328,10 @@ def process_pdf(pdf_path, run_dir, settings, models, label=""):
                        "output": sum(u["output"] for u in LLM_USAGE.values()),
                        "byUse": dict(LLM_USAGE)},
             "settings": {**asdict(settings), "doclingOcrUsed": do_ocr},
-            "models": {"text": TEXT_MODEL if settings.llm else None,
-                       "vision": VISION_MODEL if settings.vision else None,
+            "models": {"text": settings.text_model if settings.llm else None,
+                       "vision": settings.vision_model if settings.vision else None,
                        "pictureClassifier": models.classifier_ok,
-                       "tableStructure": TABLE_LLM_MODEL if settings.table_llm != "off" else None,
+                       "tableStructure": settings.vision_model if settings.table_llm != "off" else None,
                        "ocr": None if models.ocr_unavailable else "PaddleOCR"},
         },
     }

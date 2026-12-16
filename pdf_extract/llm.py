@@ -60,14 +60,14 @@ def close_cut_json(content):
     return None
 
 
-def ask_vision(image, hint):
+def ask_vision(image, hint, model=VISION_MODEL):
     from ollama import chat
     small = image.convert("RGB")
     small.thumbnail((VISION_MAX_SIDE_PX, VISION_MAX_SIDE_PX))
     buffer = io.BytesIO()
     small.save(buffer, format="PNG")
     response = chat(
-        model=VISION_MODEL, format="json",
+        model=model, format="json",
         messages=[{"role": "user", "content": VISION_PROMPT.replace("<<HINT>>", hint),
                    "images": [buffer.getvalue()]}],
         options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
@@ -81,14 +81,14 @@ def ask_vision(image, hint):
 # ANALYSIS (text model)
 # ======================================================================
 
-def ask_llm_json(prompt, run):
+def ask_llm_json(prompt, run, model=TEXT_MODEL):
     from ollama import chat
     try:
-        r = chat(model=TEXT_MODEL, format="json", messages=[{"role": "user", "content": prompt}],
+        r = chat(model=model, format="json", messages=[{"role": "user", "content": prompt}],
                  options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
                           "num_predict": LLM_ANSWER_TOKENS})
     except Exception as ex:
-        run.error(f"LLM call failed ({TEXT_MODEL}): {ex} - is Ollama running?")
+        run.error(f"LLM call failed ({model}): {ex} - is Ollama running?")
         return {"error": str(ex)}, 0, 0
     count_usage("analysis", r)
     tin, tout = getattr(r, "prompt_eval_count", 0) or 0, getattr(

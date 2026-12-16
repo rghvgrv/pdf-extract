@@ -11,3 +11,11 @@ dependencies = [
     "pandas>=2.3.3",
     "pymupdf>=1.28.2",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
