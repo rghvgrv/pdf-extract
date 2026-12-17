@@ -7,3 +7,17 @@ output/
 
 # input PDFs: the three test PDFs stay tracked, anything new added here is ignored
 Doc/
+
+# M0 reference outputs for the UI build, never committed
+baseline/
+
+# UI runtime data and frontend packages, never committed
+ui_data/
+ui/web/node_modules/
+
+# end-to-end test runs
+e2e/.data/
+ui/web/test-results/
+ui/web/playwright-report/
+ui/web/*.tsbuildinfo
+.mineru/

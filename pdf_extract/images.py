@@ -6,8 +6,7 @@ import pymupdf
 from docling_core.types.doc import DocItemLabel, TableItem, TextItem
 
 from pdf_extract.config import (BACKGROUND_MIN_CHILD_CHARS, BACKGROUND_PAGE_COVERAGE, CHART_KINDS, CLASSIFICATION_MIN_CONFIDENCE,
-    DUPLICATE_IMAGE_MAX_DIFF, MIN_IMAGE_SIDE_PX, SIGNATURE_RENDER_MIN_PX, SPECIAL_KINDS,
-    VISION_MODEL)
+    DUPLICATE_IMAGE_MAX_DIFF, MIN_IMAGE_SIDE_PX, SIGNATURE_RENDER_MIN_PX, SPECIAL_KINDS)
 from pdf_extract.text import fix_chars
 from pdf_extract.geometry import item_rect, page_of
 from pdf_extract.scans import mean_confidence, ocr_lines
@@ -111,7 +110,7 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
                          ["h"], p.rect.height)
         return layout[n]
 
-    for i, item in enumerate(pictures, 1):
+    for i, item in run.each(pictures, "pictures"):
         page = page_of(item)
         where = f"image {i}/{len(pictures)} (page {page})"
         kind, confidence = picture_class(item)
@@ -258,11 +257,11 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
                 hint = ("It is probably a handwritten signature (" + "; ".join(e["signatureEvidence"])
                         + "). Do not try to read a name out of the handwriting.")
             try:
-                v = ask_vision(image, hint)
+                v = ask_vision(image, hint, settings.vision_model)
             except Exception as ex:
                 v = {"error": str(ex)}
                 run.error(f"vision model failed on {name}: {ex} - is Ollama running and "
-                          f"'{VISION_MODEL}' pulled?")
+                          f"'{settings.vision_model}' pulled?")
             if "raw" in v:
                 run.warn(f"{name}: the vision model did not return valid JSON")
             v_type = re.sub(

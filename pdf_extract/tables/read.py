@@ -34,12 +34,13 @@ def read_table(page, page_no, box, ctx):
     if ask and ctx["llm_down"]:
         llm = {"status": "unavailable", "askedBecause": rules["uncertain"] or ["always on"]}
     elif ask:
-        reply, error = ask_table_meaning(page, grid, ctx["run"])
-        llm = {"askedBecause": rules["uncertain"] or ["always on (--table-llm always)"], "model": TABLE_LLM_MODEL}
+        model = ctx["settings"].vision_model if ctx["settings"] is not None else TABLE_LLM_MODEL
+        reply, error = ask_table_meaning(page, grid, ctx["run"], model)
+        llm = {"askedBecause": rules["uncertain"] or ["always on (--table-llm always)"], "model": model}
         if error and error.startswith("no answer"):
             ctx["llm_down"] = True
             ctx["run"].warn(f"page {page_no}: {error} - tables are decided by rules only from here "
-                            f"(is Ollama running, '{TABLE_LLM_MODEL}' pulled?)")
+                            f"(is Ollama running, '{model}' pulled?)")
             llm.update(status="unavailable", reasons=[error])
         elif error:
             llm.update(status="rejected", reasons=[error])
@@ -97,4 +98,8 @@ def read_table(page, page_no, box, ctx):
             "grid": {"rows": grid.n_rows, "columns": grid.n_cols, "mergedCells": len(merged),
                      "wrappedLinesJoined": grid.joined_lines + len(decision["continuations"]),
                      "bbox": [round(v, 1) for v in grid.bbox]},
-            "confidence": confidence, "flags": flags, "llm": llm, "notes": notes}
+            "confidence": confidence, "flags": flags, "llm": llm, "notes": notes,
+            # merged grid cells [row, col, rowspan, colspan] in grid rows; the first
+            # gridHeaderRows grid rows became title / header rows
+            "spans": [[c.row, c.col, c.rowspan, c.colspan] for c in grid.cells if c.rowspan > 1 or c.colspan > 1],
+            "gridHeaderRows": decision["titleRows"] + decision["headerRows"]}

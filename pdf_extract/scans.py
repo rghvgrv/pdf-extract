@@ -260,6 +260,7 @@ def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
             else:
                 entry.update(ocrLines=0, ocrConfidence=None)
             report.append(entry)
+            run.progress(len(report), len(scanned), "pages")
         out.subset_fonts()
         out.save(out_path, garbage=3, deflate=True)
     return out_path, report

@@ -7,7 +7,7 @@ from collections import Counter
 import pymupdf
 
 from pdf_extract.config import (LLM_CONTEXT_TOKENS, TABLE_LLM_CACHE, TABLE_LLM_IMAGE_MAX_SIDE, TABLE_LLM_MAX_ROWS,
-    TABLE_LLM_MODEL, TABLE_LLM_PROMPT_VERSION)
+    TABLE_LLM_PROMPT_VERSION, VISION_MODEL)
 from pdf_extract.prompts import TABLE_MEANING_PROMPT
 from pdf_extract.runlog import plural
 from pdf_extract.text import normalize_text
@@ -338,14 +338,14 @@ def grid_rows_text(grid, limit):
     return "\n".join(out)
 
 
-def ask_table_meaning(page, grid, run):
+def ask_table_meaning(page, grid, run, model=VISION_MODEL):
     """The vision model's answers about one grid, checked; (answer, error)."""
     box = pymupdf.Rect(grid.bbox) + (-4, -4, 4, 4)
     longest = max(box.width, box.height, 1)
     zoom = max(1.0, min(4.0, TABLE_LLM_IMAGE_MAX_SIDE / longest))
     png = page.get_pixmap(clip=box, matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
     prompt = TABLE_MEANING_PROMPT.replace("<<ROWS>>", grid_rows_text(grid, TABLE_LLM_MAX_ROWS))
-    key = hashlib.sha256((TABLE_LLM_MODEL + TABLE_LLM_PROMPT_VERSION + prompt).encode() + png).hexdigest()
+    key = hashlib.sha256((model + TABLE_LLM_PROMPT_VERSION + prompt).encode() + png).hexdigest()
     path = TABLE_LLM_CACHE / f"{key}.json"
     if path.exists():
         try:
@@ -354,11 +354,11 @@ def ask_table_meaning(page, grid, run):
             pass
     try:
         from ollama import chat
-        response = chat(model=TABLE_LLM_MODEL, format="json",
+        response = chat(model=model, format="json",
                         messages=[{"role": "user", "content": prompt, "images": [png]}],
                         options={"temperature": 0, "num_ctx": LLM_CONTEXT_TOKENS, "num_predict": 300})
     except Exception as ex:
-        return None, f"no answer from {TABLE_LLM_MODEL}: {type(ex).__name__}: {ex}"
+        return None, f"no answer from {model}: {type(ex).__name__}: {ex}"
     count_usage("tables", response)
     reply = parse_json_reply(response.message.content)
     if not isinstance(reply, dict) or "error" in reply:

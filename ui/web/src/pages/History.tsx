@@ -1,0 +1,62 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, clock, Job, title } from "../api";
+import { Dialog, useInterval } from "../components";
+
+function took(j: Job) {
+  if (!j.started_at) return "-";
+  const end = j.finished_at ? Date.parse(j.finished_at) : Date.now();
+  return clock((end - Date.parse(j.started_at)) / 1000);
+}
+
+export default function History() {
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [removing, setRemoving] = useState<Job | null>(null);
+  const [error, setError] = useState("");
+  const load = () => api.jobs().then(setJobs).catch((e) => setError(String(e)));
+  useEffect(() => { load(); }, []);
+  useInterval(load, 3000);
+
+  return (
+    <div className="page">
+      <h1>History</h1>
+      {error && <p className="error">{error}</p>}
+      {jobs && !jobs.length && <p className="muted">No runs yet. <Link to="/">Start one</Link>.</p>}
+      {jobs && jobs.length > 0 && (
+        <table className="grid history">
+          <thead><tr><th>File</th><th>Status</th><th>Preset</th><th>Pages</th><th>Time</th><th>Created</th><th /></tr></thead>
+          <tbody>
+            {jobs.map((j) => (
+              <tr key={j.id}>
+                <td><Link to={`/jobs/${j.id}`}>{j.filename}</Link></td>
+                <td><span className={`status ${j.status}`}>{title(j.status)}</span></td>
+                <td>{title(j.preset)}</td>
+                <td>{j.pages ?? "-"}</td>
+                <td>{took(j)}</td>
+                <td>{new Date(j.created_at).toLocaleString()}</td>
+                <td>
+                  {j.status === "done" && <Link className="small-btn button" to={`/jobs/${j.id}/results`}>Results</Link>}{" "}
+                  <button type="button" className="small-btn" disabled={j.status === "running" || j.status === "cancelling"}
+                    title={j.status === "running" || j.status === "cancelling" ? "Cancel it first" : ""}
+                    onClick={() => setRemoving(j)}>Delete</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {removing && (
+        <Dialog title="Delete this run?" onClose={() => setRemoving(null)} actions={<>
+          <button type="button" className="danger" onClick={async () => {
+            try { await api.remove(removing.id); } catch (e) { setError(String(e)); }
+            setRemoving(null);
+            load();
+          }}>Delete</button>
+          <button type="button" onClick={() => setRemoving(null)}>Keep</button>
+        </>}>
+          <p>{removing.filename}: the upload, its output folder, events and diagnostics are removed.</p>
+        </Dialog>
+      )}
+    </div>
+  );
+}

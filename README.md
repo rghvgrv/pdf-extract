@@ -49,6 +49,19 @@ pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-h
 
 Docling downloads its models on the first run (internet needed once).
 
+### Optional: MinerU as a second engine (local UI only)
+
+The local UI (`python -m ui`) can also run [MinerU](https://github.com/opendatalab/MinerU) and compare its tables with Docling's. MinerU stays in its own environment, so the project's dependencies do not change. Tested version: **MinerU 4.4.6** (basic tier, CPU).
+
+```bash
+uv venv .mineru --python 3.12
+uv pip install --python .mineru "mineru==4.4.6"
+.mineru\Scripts\mineru-kit models download --tier basic     # Linux: .mineru/bin/mineru-kit
+.mineru\Scripts\mineru-kit models verify --tier basic
+```
+
+The UI finds `.mineru\Scripts\mineru-kit.exe` (Linux: `.mineru/bin/mineru-kit`) and runs it locally only: no `--remote`, no telemetry, no update check. MinerU's table values come from its own models, not from the PDF's text layer; the UI says so on every MinerU table.
+
 ## Usage
 
 ```bash
@@ -74,6 +87,49 @@ With no argument, the script reads the one PDF set in `INPUT_PDF` in `pdf_extrac
 | `--fast` | analyse only the first part of long documents |
 
 All tunable values (models, thresholds, chunk size...) are in `pdf_extract/config.py`; the prompts are in `pdf_extract/prompts.py`.
+
+## Web UI
+
+A local web app on top of the same pipeline: upload PDFs, follow each run live, read the results next to the PDF, and compare Docling with MinerU. It listens on `127.0.0.1` only. The built frontend (`ui/web/dist`) is committed, so running it needs no Node.
+
+### Start it
+
+1. Install as above (`uv sync`). Optional: Ollama for the Standard and Full presets, and MinerU for the MinerU and Both engines.
+2. Start the server from the repository folder:
+   ```bash
+   uv run python -m ui                 # or: .venv\Scripts\python.exe -m ui
+   ```
+3. Open http://127.0.0.1:8765 in a browser.
+4. Stop it with Ctrl+C in that terminal.
+
+| Option | Meaning |
+|---|---|
+| `--port N` | another port (default 8765) |
+| `--data-dir PATH` | where jobs, uploads and events are kept (default `ui_data/`) |
+| `--output-root PATH` | where run folders go (default `OUTPUT_ROOT` in `pdf_extract/config.py`) |
+
+### Try it by hand
+
+1. **New run:** the setup panel at the top shows whether Ollama and MinerU are found. Upload a PDF, for example `Doc/sample-tables.pdf`.
+2. Pick a preset. **Fast** needs no Ollama; Standard and Full add the LLM features and are disabled while Ollama is not running.
+3. Pick an engine: **Docling** (default), **MinerU** or **Both**. MinerU and Both need MinerU installed; otherwise the page shows the install commands.
+4. Press **Start**. If the memory dialog opens, **Start anyway** is usually fine: the estimate stays cautious until a preset has run 3 times, and a run that runs short of memory stops at the next stage and keeps its files.
+5. **Run page:** follow the stages, the progress bar and the time left. Cancel works at any time; during stage 1 (reading the PDF) it may end with the worker stopped by force after about 20 s.
+6. **Results:** the PDF on the left, with tabs for Markdown, Tables, Charts, Images and Analysis. **Go to page** outlines a table on the PDF; **Show boxes** draws every table, chart and image. **Export** downloads a zip.
+7. **Compare** (Both jobs only): Docling's tables in solid blue and MinerU's in dashed green, with matches, splits and cells that differ.
+8. **Quality:** headline numbers, confidence counts and per-page bars, and **Download report** as one HTML file that opens offline.
+9. **History** lists earlier jobs; Delete removes a job and its files.
+
+`sample-tables.pdf` should give 29 tables and no charts, and a Both job matches all 29.
+
+### UI tests
+
+```bash
+uv run pytest tests/                      # backend and pipeline hooks, about 30 min (real extraction runs)
+cd ui/web && npm install && npx playwright install chromium && npx playwright test   # browser tests, about 5 min
+```
+
+The Playwright tests start their own server on port 8766 with a fresh data folder under `e2e/.data/`, so they never touch `ui_data/`. Rebuild the frontend after changing `ui/web/src`: `cd ui/web && npm run build`. Run the heavy tests one at a time: each Docling worker needs about 2 GB of RAM, MinerU about 2 GB more.
 
 ## Output
 

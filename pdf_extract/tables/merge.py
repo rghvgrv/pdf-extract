@@ -37,10 +37,16 @@ def continues_on(prev, nxt):
     return same_header or (no_header and aligned)
 
 
+def page_part(t):
+    """A table's one page part: {page, bbox, rowStart, rowCount} in rows of the final table."""
+    return {"page": t["page"], "bbox": t["grid"].get("bbox"), "rowStart": 0, "rowCount": len(t["rows"])}
+
+
 def merge_tables(prev, nxt):
     """Append the next page's part of a table to prev; False if the column
     counts differ. Rows on the next page before its first group heading
     belong to the last group of the page before."""
+    prev.setdefault("parts", [page_part(prev)])
     p_group, n_group = prev["columns"][:1] == ["Group"], nxt["columns"][:1] == ["Group"]
     if p_group and not n_group:
         nxt = dict(nxt, columns=["Group"] + nxt["columns"], rows=[[""] + list(r) for r in nxt["rows"]])
@@ -70,7 +76,16 @@ def merge_tables(prev, nxt):
         key_fill = sum(1 for r in prev["rows"] if r and r[0]) / len(prev["rows"])
         if not first[0] and any(first[1:]) and key_fill >= SPLIT_ROW_FIRST_COL_FILL:
             prev["rows"][-1] = [f"{a} {b}".strip() for a, b in zip(prev["rows"][-1], first)]
-            rows = rows[1:]
+            rows = rows[1:]      # a split row joined: it counts for the part above
+    start = len(prev["rows"])
+    prev["parts"].append({**page_part(nxt), "rowStart": start, "rowCount": len(rows)})
+    # nxt's spans in prev's grid rows: its data row k becomes row rowStart + k, its own header
+    # rows are not in the merged table. Rows joined, dropped or added: unknown (None)
+    if prev.get("spans") is not None and nxt.get("spans") is not None and len(rows) == len(nxt["rows"]):
+        head, offset = nxt["gridHeaderRows"], prev["gridHeaderRows"] + start - nxt["gridHeaderRows"]
+        prev["spans"] = prev["spans"] + [[r + offset, c, rs, cs] for r, c, rs, cs in nxt["spans"] if r >= head]
+    else:
+        prev["spans"] = None
     prev["rows"] += rows
     if prev["layout"].get("fields") is not None and nxt["layout"].get("fields"):
         for k, v in nxt["layout"]["fields"].items():     # a field list going on over the page

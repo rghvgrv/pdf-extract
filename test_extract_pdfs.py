@@ -323,7 +323,7 @@ def test_invoice_lines_not_field_list():
     # the wrong layout, with the wrapped lines right (R3, R5, R7); headerRows 0 is what
     # the prompt asks for with a field list: the rules' header must stand then
     for header in (1, 0):
-        read_mod.ask_table_meaning = lambda p, g, r: ({"titleRows": 0, "headerRows": header, "layout": "key-value",
+        read_mod.ask_table_meaning = lambda p, g, r, m=None: ({"titleRows": 0, "headerRows": header, "layout": "key-value",
                                                        "continuationRows": [3, 5, 7], "groupRows": []}, None)
         try:
             ctx = {"wm": {}, "run": None, "settings": Settings(table_llm="always"), "page": lambda n: info,
@@ -336,7 +336,7 @@ def test_invoice_lines_not_field_list():
         assert t["rows"][0] == ["Waste/Recycling Overage 03/20 Extra Yardage From 2026-02-23", "1.0000", "", "$49.38"]
         assert t["rows"][-1] == ["Recycling Service 04/01-04/30", "632.0000", "$9.06", "$5,725.92"], t["rows"]
     # a "title row" that holds the column names: the answer is refused, the rules' header stands
-    read_mod.ask_table_meaning = lambda p, g, r: ({"titleRows": 1, "headerRows": 1, "layout": "grid",
+    read_mod.ask_table_meaning = lambda p, g, r, m=None: ({"titleRows": 1, "headerRows": 1, "layout": "grid",
                                                    "continuationRows": [], "groupRows": []}, None)
     try:
         t = read_table(page, 1, pymupdf.Rect(36, 68, 596, y + 4), ctx)
