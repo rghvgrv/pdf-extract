@@ -107,8 +107,7 @@ test("Setup panel shows the configured models and no model selector", async ({ p
   await expect(models).toBeVisible({ timeout: 60_000 });
   await expect(models).toContainText(/Text model: \S+ · (installed|missing)/);
   await expect(models).toContainText(/Vision model: \S+ · (installed|missing)/);
-  // the MinerU tier list (M4) names tiers, not LLMs
-  for (const option of await page.locator("select:not([aria-label=\"MinerU tier\"]) option").allTextContents()) {
+  for (const option of await page.locator("select option").allTextContents()) {
     expect(option).not.toMatch(/qwen|llama|model/i);
   }
   await expect(models.locator("select, input")).toHaveCount(0);
@@ -169,46 +168,4 @@ test("Ollama stopped: the page says so and only Fast can be chosen", async ({ pa
   await expect(page.getByRole("radio", { name: /^Fast/ })).toBeEnabled();
   await expect(page.getByRole("radio", { name: /^Standard/ })).toBeDisabled();
   await expect(page.getByRole("radio", { name: /^Full/ })).toBeDisabled();
-});
-
-test("MinerU missing: the page shows the install commands and only Docling can be chosen", async ({ page }) => {
-  await page.route("**/api/setup*", async (route) => {
-    const res = await route.fetch();
-    const s = await res.json();
-    s.mineru = { installed: false, version: null, models_ok: { basic: false, standard: false },
-      install_commands: ["uv venv .mineru --python 3.12", 'uv pip install --python .mineru -U "mineru>=4.0,<5"'] };
-    await route.fulfill({ response: res, json: s });
-  });
-  await page.goto("/");
-  await expect(page.getByTestId("mineru-install")).toContainText("uv venv .mineru --python 3.12", { timeout: 60_000 });
-  await expect(page.getByRole("radio", { name: "Docling" })).toBeChecked();
-  await expect(page.getByRole("radio", { name: "MinerU" })).toBeDisabled();
-  await expect(page.getByRole("radio", { name: /^Both/ })).toBeDisabled();
-});
-
-test("Both: the Compare screen opens and a table's Cells tab shows the legend", async ({ page, request }) => {
-  const setup = await (await request.get("/api/setup")).json();
-  test.skip(!setup.mineru?.models_ok?.basic, "MinerU with basic models is not installed");
-  test.setTimeout(20 * 60_000);
-  await page.goto("/");
-  await expect(page.getByTestId("models")).toBeVisible({ timeout: 60_000 });
-  await page.getByTestId("file-input").setInputFiles([SAMPLE]);
-  await page.getByRole("radio", { name: /^Both/ }).check();
-  await page.locator(".preset").filter({ has: page.locator("strong", { hasText: /^Fast$/ }) }).click();
-  await page.getByRole("button", { name: /^Start/ }).click();
-  await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
-  await expect(page.getByTestId("job-status")).toHaveText("Done", { timeout: 20 * 60_000 });
-  await expect(page.getByTestId("tiles-tables")).toContainText("29");
-  await expect(page.getByTestId("mineru-tiles-tables")).toBeVisible();
-  await page.getByRole("link", { name: "Compare tables" }).click();
-  await expect(page.getByTestId("not-proof")).toContainText("not proof that either is correct");
-  // M3: both engines' boxes, one colour each; Go to page outlines the match in both
-  await expect(page.locator("[data-testid=box][data-kind=docling]").first()).toBeAttached();
-  await expect(page.locator("[data-testid=box][data-kind=mineru]").first()).toBeAttached();
-  await page.getByTestId("matches").getByRole("button", { name: "Go to page" }).first().click();
-  await expect(page.locator("[data-testid=flash-box][data-key^=docling-]").first()).toBeVisible();
-  await expect(page.locator("[data-testid=flash-box][data-key^=mineru-]").first()).toBeVisible();
-  await page.getByTestId("matches").getByRole("button", { name: "Open" }).first().click();
-  await expect(page.getByTestId("legend")).toContainText("differs");
-  await expect(page.getByTestId("measures")).toContainText("text-layer check");
 });

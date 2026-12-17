@@ -179,33 +179,9 @@ button.outline:hover { background: color-mix(in srgb, var(--k) 12%, transparent)
   animation: fade 3s ease-in forwards; }
 @keyframes fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 .k-table { --k: #2563eb; } .k-chart { --k: #c026d3; } .k-image { --k: #ea580c; }
-.k-docling { --k: #2563eb; } .k-mineru { --k: #16a34a; outline-style: dashed; }
-.box-legend i.k-mineru { border-style: dashed; }
-.box-legend { display: flex; gap: .8rem; flex-wrap: wrap; }
-.box-legend i { display: inline-block; width: 14px; height: 10px; border: 2px solid var(--k); vertical-align: middle; }
 .card.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 td.span-approx { outline: 1px dashed var(--warn); outline-offset: -3px; }
 .page-box canvas { display: block; }
-
-/* M4: engine choice, stage groups, Compare screen */
-.engine { margin: 0 0 .8rem; }
-.engine .row { flex-wrap: wrap; }
-.engine label.disabled { opacity: .55; }
-.group-title { font-size: .95rem; margin: .6rem 0 .3rem; color: var(--muted); }
-.switch { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.switch button { border: 0; border-radius: 0; }
-.switch button.on { background: var(--accent); color: var(--accent-text); }
-.compare-tiles { grid-template-columns: repeat(4, 1fr); margin-bottom: .8rem; }
-.measures { grid-template-columns: repeat(4, 1fr); margin: .6rem 0 .3rem; }
-.tile.verify { outline: 2px solid var(--ok); }
-.side-by-side { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
-.side-by-side h3 { margin: .3rem 0; font-size: .9rem; }
-.legend { display: flex; flex-wrap: wrap; gap: .9rem; margin: .5rem 0; }
-.legend .sw { display: inline-block; width: 14px; height: 14px; border: 1px solid var(--line); vertical-align: middle; }
-.c-soft { background: var(--warn-bg); }
-.c-diff { background: var(--bad-bg); color: var(--bad); }
-.c-gap { background: repeating-linear-gradient(45deg, var(--code), var(--code) 4px, transparent 4px, transparent 8px); }
-tr.repeated td, .sw.repeated { opacity: .45; font-style: italic; }
 
 @media (max-width: 760px) {
   .presets, .tiles { grid-template-columns: 1fr 1fr; }

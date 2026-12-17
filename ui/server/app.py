@@ -85,9 +85,8 @@ def create_app(data_dir=None, output_root=None):
             raise HTTPException(404, "no such job")
         return manager.view(job)
 
-    def output_dir(job, engine=None):
-        engine = engine or ("docling" if job["engine"] == "both" else job["engine"])
-        folder = job["mineru_output_dir"] if engine == "mineru" else job["output_dir"]
+    def output_dir(job):
+        folder = job["output_dir"]
         if not folder or not Path(folder).is_dir():
             raise HTTPException(404, "no output yet")
         return Path(folder)
@@ -95,8 +94,8 @@ def create_app(data_dir=None, output_root=None):
     # ------------------------------------------------------------ setup and memory
 
     @app.get("/api/setup")
-    def setup(recheck: bool = False):
-        return setup_check.setup_report(state["hardware"], recheck)
+    def setup():
+        return setup_check.setup_report(state["hardware"])
 
     @app.get("/api/memory")
     def memory_state():
@@ -126,7 +125,7 @@ def create_app(data_dir=None, output_root=None):
 
     # ------------------------------------------------------------ jobs
 
-    def gate(settings, scanned, engine, force, preset):
+    def gate(settings, scanned, force, preset):
         """507 when the disk is too full; 409 when memory or disk do not fit and force is false."""
         disk = memory.disk_free_gb(output_root if output_root.exists() else output_root.anchor)
         if disk < config.DISK_MIN_FREE_GB:
@@ -134,8 +133,7 @@ def create_app(data_dir=None, output_root=None):
                                      f"at least {config.DISK_MIN_FREE_GB} GB is needed")
         if force:
             return
-        est = manager.estimate_for({"settings": settings, "scanned_pages": scanned, "engine": engine,
-                                    "preset": preset})
+        est = manager.estimate_for({"settings": settings, "scanned_pages": scanned, "preset": preset})
         avail = memory.available_gb()
         problems = []
         if avail < est:
@@ -147,7 +145,7 @@ def create_app(data_dir=None, output_root=None):
         suggested, overrides = "fast", {"ocr": False}
         order = presets.ORDER
         for name in order[order.index(preset) + 1 if preset in order else 0:]:
-            if memory.estimate_gb(presets.preset_settings()[name], scanned, engine) <= avail:
+            if memory.estimate_gb(presets.preset_settings()[name], scanned) <= avail:
                 suggested, overrides = name, {}
                 break
         raise HTTPException(409, {"needs_confirm": True, "message": "; ".join(problems),
@@ -161,40 +159,23 @@ def create_app(data_dir=None, output_root=None):
         except Exception as ex:
             raise HTTPException(422, f"settings: {ex}")
         hooks = os.environ.get(TEST_HOOKS) == "1"
-        if req.engine not in ("docling", "mineru", "both"):
-            raise HTTPException(422, f"engine must be docling, mineru or both, not '{req.engine}'")
-        if req.engine != "docling":
-            if req.mineru_tier not in config.MINERU_TIERS:
-                raise HTTPException(422, f"mineru_tier must be one of {', '.join(config.MINERU_TIERS)}")
-            mineru = setup_check.mineru_status()
-            fake = hooks and req.test_mineru_cmd
-            if not mineru["installed"] and not fake:
-                raise HTTPException(422, "MinerU is not installed. Install it with: "
-                                         + " && ".join(config.MINERU_INSTALL))
-            if req.mineru_tier in mineru["models_ok"] and not mineru["models_ok"][req.mineru_tier] and not fake:
-                raise HTTPException(422, f"MinerU models for the {req.mineru_tier} tier are missing. Run: "
-                                         f"{config.MINERU_INSTALL[2].replace('basic', req.mineru_tier)}")
         try:
             s, preset = presets.build(req.preset, req.overrides)
         except (ValueError, TypeError) as ex:
             raise HTTPException(422, str(ex))
         s = asdict(s)
-        if req.engine != "docling":
-            s["mineru_tier"] = req.mineru_tier
         uploads = []
         for f in files:
             data = await f.read(int(config.MAX_UPLOAD_MB * 1024 * 1024) + 1)
             pages, scanned = inspect_pdf(f.filename, data)
             uploads.append((f.filename, data, pages, scanned))
-        gate(s, max(u[3] for u in uploads), req.engine, req.force, preset)
-        test = {k: v for k, v in (("test_block_s", req.test_block_s), ("test_block_step", req.test_block_step),
-                                  ("test_mineru_cmd", req.test_mineru_cmd)) if v} if hooks else {}
-        test = test if test.get("test_block_s") or test.get("test_mineru_cmd") else None
+        gate(s, max(u[3] for u in uploads), req.force, preset)
+        test = {"test_block_s": req.test_block_s, "test_block_step": req.test_block_step} \
+            if hooks and req.test_block_s else None
         out = []
         for name, data, pages, scanned in uploads:
             sha = hashlib.sha256(data).hexdigest()
-            dup = next((j for j in store.all("WHERE status = 'done' AND sha256 = ? AND engine = ?",
-                                             (sha, req.engine)) if j["settings"] == s), None)
+            dup = next((j for j in store.all("WHERE status = 'done' AND sha256 = ?", (sha,)) if j["settings"] == s), None)
             if dup:
                 out.append({**manager.view(dup), "duplicate_of": dup["id"]})
                 continue
@@ -203,7 +184,7 @@ def create_app(data_dir=None, output_root=None):
             folder.mkdir(parents=True)
             (folder / safe_name(name)).write_bytes(data)
             out.append(manager.create({"id": job_id, "filename": name, "sha256": sha, "pages": pages,
-                                       "scanned_pages": scanned, "engine": req.engine, "preset": preset,
+                                       "scanned_pages": scanned, "preset": preset,
                                        "settings": s, "forced": req.force, "cancel_forced": False,
                                        "partial": False}, test))
         return out
@@ -239,8 +220,6 @@ def create_app(data_dir=None, output_root=None):
             except ValueError as ex:
                 raise HTTPException(422, str(ex))
             settings = asdict(settings)
-            if "mineru_tier" in job["settings"]:
-                settings["mineru_tier"] = job["settings"]["mineru_tier"]
         else:
             settings, preset = job["settings"], job["preset"]
         source = next((manager.dirs["uploads"] / job_id).glob("*.pdf"), None)
@@ -249,7 +228,7 @@ def create_app(data_dir=None, output_root=None):
         new_id = uuid.uuid4().hex
         (manager.dirs["uploads"] / new_id).mkdir(parents=True)
         shutil.copy2(source, manager.dirs["uploads"] / new_id / source.name)
-        return manager.create({k: job[k] for k in ("filename", "sha256", "pages", "scanned_pages", "engine")}
+        return manager.create({k: job[k] for k in ("filename", "sha256", "pages", "scanned_pages")}
                               | {"id": new_id, "preset": preset, "settings": settings, "forced": False,
                                  "cancel_forced": False, "partial": False})
 
@@ -280,51 +259,38 @@ def create_app(data_dir=None, output_root=None):
         return FileResponse(path, media_type="application/pdf")
 
     @app.get("/api/jobs/{job_id}/document")
-    def document(job_id: str, engine: str = None):
-        path = output_dir(job_or_404(job_id), engine) / "document.json"
+    def document(job_id: str):
+        path = output_dir(job_or_404(job_id)) / "document.json"
         if not path.exists():
             raise HTTPException(404, "no document.json yet")
         return FileResponse(path, media_type="application/json")
 
     @app.get("/api/jobs/{job_id}/files")
-    def file_list(job_id: str, engine: str = None):
-        base = output_dir(job_or_404(job_id), engine)
+    def file_list(job_id: str):
+        base = output_dir(job_or_404(job_id))
         return sorted(f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file())
 
     @app.get("/api/jobs/{job_id}/files/{path:path}")
-    def files(job_id: str, path: str, engine: str = None):
-        base = output_dir(job_or_404(job_id), engine).resolve()
+    def files(job_id: str, path: str):
+        base = output_dir(job_or_404(job_id)).resolve()
         target = (base / path).resolve()
         if not target.is_relative_to(base) or not target.is_file():
             raise HTTPException(404, "no such file")
         return FileResponse(target)
-
-    def compare_path(job):
-        return Path(job["mineru_output_dir"]).parent / "compare.json" if job["mineru_output_dir"] else None
-
-    @app.get("/api/jobs/{job_id}/compare")
-    def compare(job_id: str):
-        path = compare_path(job_or_404(job_id))
-        if path is None or not path.exists():
-            raise HTTPException(404, "no comparison: only Both jobs compare, once both parts have finished")
-        return FileResponse(path, media_type="application/json")
 
     @app.get("/api/jobs/{job_id}/export.zip")
     def export(job_id: str):
         job = job_or_404(job_id)
         tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-            for engine, folder in (("docling", job["output_dir"]), ("mineru", job["mineru_output_dir"])):
-                if folder and Path(folder).is_dir():
-                    prefix = engine if job["engine"] == "both" else ""
-                    for f in sorted(Path(folder).rglob("*")):
-                        if f.is_file():
-                            z.write(f, str(Path(prefix) / f.relative_to(folder)))
+            folder = job["output_dir"]
+            if folder and Path(folder).is_dir():
+                for f in sorted(Path(folder).rglob("*")):
+                    if f.is_file():
+                        z.write(f, str(f.relative_to(folder)))
             diag = manager.dirs["diagnostics"] / f"{job_id}.json"
             if diag.exists():
                 z.write(diag, "diagnostics.json")
-            if compare_path(job) and compare_path(job).exists():
-                z.write(compare_path(job), "compare.json")
         tmp.close()
         return FileResponse(tmp.name, media_type="application/zip", filename=f"{Path(job['filename']).stem}.zip",
                             background=BackgroundTask(os.unlink, tmp.name))

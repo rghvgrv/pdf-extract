@@ -1,7 +1,7 @@
 // 7.2 Quality screen: every number comes from document.json (quality, tables, keyFacts), shown as stored.
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, Engine, Job } from "../api";
+import { Link, useParams } from "react-router-dom";
+import { api, Job } from "../api";
 import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
 import { Doc, tableBoxes } from "./Results";
 
@@ -11,7 +11,7 @@ interface Quality { textRetention: number | null; pages: PageQ[]; keyFactsFoundI
 interface QDoc extends Doc { quality: Quality; keyFacts?: { field: string; value: string; foundInText?: boolean }[];
   file: { fileName: string; pageCount: number } }
 
-const CHECK_PCT = 95;   // the pipeline's PAGE_CHECK_RETENTION and MINERU_TO_CHECK_PCT
+const CHECK_PCT = 95;   // the pipeline's PAGE_CHECK_RETENTION
 const pct = (v: number | null | undefined) => (v == null ? "-" : `${v} %`);
 
 // "table 12 (page 4)", "chart 1 (page 2)", "page 3": the page and the table, if any
@@ -33,7 +33,6 @@ function summary(doc: QDoc) {
 
 export default function QualityPage() {
   const { id = "" } = useParams();
-  const [params] = useSearchParams();
   const [job, setJob] = useState<Job | null>(null);
   const [doc, setDoc] = useState<QDoc | null>(null);
   const [error, setError] = useState("");
@@ -42,8 +41,7 @@ export default function QualityPage() {
   useEffect(() => {
     api.job(id).then((j) => {
       setJob(j);
-      const eng: Engine = j.engine === "mineru" || params.get("engine") === "mineru" ? "mineru" : "docling";
-      return api.document<QDoc>(id, eng).then(setDoc);
+      return api.document<QDoc>(id).then(setDoc);
     }).catch((e) => setError(String(e.message || e)));
   }, [id]);
 
@@ -51,14 +49,13 @@ export default function QualityPage() {
   if (!job || !doc) return <p className="muted">Loading…</p>;
   if (!doc.quality) return <p className="muted">This run has no quality report.</p>;
   const { q, conf, rated, low, scans, facts } = summary(doc);
-  const engine = doc.engine === "mineru" ? "mineru" : "docling";
   const go = (page: number, table?: number) => {
     const t = doc.tables.find((x) => x.tableNumber === table);
     viewer.current?.goToPage(page, t ? tableBoxes(t) : undefined);
   };
-  const cardLink = (n: number) => `/jobs/${id}/results?table=${n}${engine === "mineru" ? "&engine=mineru" : ""}`;
+  const cardLink = (n: number) => `/jobs/${id}/results?table=${n}`;
   const download = () => {
-    const url = URL.createObjectURL(new Blob([report(doc, engine)], { type: "text/html" }));
+    const url = URL.createObjectURL(new Blob([report(doc)], { type: "text/html" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `${doc.file.fileName.replace(/\.pdf$/i, "")}_quality.html`;
@@ -70,9 +67,8 @@ export default function QualityPage() {
     <div className="results">
       <header className="results-head">
         <div>
-          <h1>{job.filename}: quality{engine === "mineru" ? " (MinerU)" : ""}</h1>
-          <p className="muted"><Link to={`/jobs/${id}`}>Run details</Link> · <Link
-            to={`/jobs/${id}/results${engine === "mineru" ? "?engine=mineru" : ""}`}>Results</Link></p>
+          <h1>{job.filename}: quality</h1>
+          <p className="muted"><Link to={`/jobs/${id}`}>Run details</Link> · <Link to={`/jobs/${id}/results`}>Results</Link></p>
         </div>
         <button type="button" onClick={download}>Download report</button>
       </header>
@@ -123,7 +119,7 @@ export default function QualityPage() {
                 <li key={t.tableNumber}><Link to={cardLink(t.tableNumber)}>Table {t.tableNumber}</Link> (page {t.pages}):{" "}
                   {(t.flags ?? []).join("; ") || "low confidence"}</li>))}</ul>}
             </>
-          ) : <p className="muted">{doc.tables.length ? "Not rated: MinerU tables carry no confidence." : "No tables."}</p>}
+          ) : <p className="muted">{doc.tables.length ? "Not rated." : "No tables."}</p>}
 
           {facts.length > 0 && <>
             <h2>Key facts ({q.keyFactsFoundInText} % found in the text)</h2>
@@ -150,7 +146,7 @@ export default function QualityPage() {
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
 // One self-contained HTML file: inline CSS, no scripts, no links out (opens offline).
-function report(doc: QDoc, engine: string) {
+function report(doc: QDoc) {
   const { q, conf, rated, low, scans, facts } = summary(doc);
   const rows = (cells: unknown[][]) => cells.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
   const pages = [...q.pages].sort((a, b) => a.page - b.page).map((p) => [p.page, esc(p.source), p.words,
@@ -165,7 +161,7 @@ table{border-collapse:collapse;width:100%;margin:.4rem 0 1rem}td,th{border:1px s
 .bar.low span{background:#b91c1c}.muted{color:#666}
 </style></head><body>
 <h1>Quality report: ${esc(doc.file.fileName)}</h1>
-<p class="muted">${engine === "mineru" ? `MinerU ${esc(doc.mineruVersion)}, tier ${esc(doc.tier)}` : "Docling pipeline"} · ${doc.file.pageCount} pages · from document.json</p>
+<p class="muted">Docling pipeline · ${doc.file.pageCount} pages · from document.json</p>
 <div class="tiles"><div class="tile"><b>${esc(pct(q.textRetention))}</b>text kept</div>
 <div class="tile"><b>${q.toCheck.length}</b>to check</div><div class="tile"><b>${rated ? low.length : "-"}</b>low-confidence tables</div></div>
 <h2>Text kept per page</h2><table><tr><th>Page</th><th>Source</th><th>Words</th><th>Text kept</th></tr>${rows(pages)}</table>

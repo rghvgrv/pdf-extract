@@ -17,7 +17,7 @@ test.beforeAll(async ({ request }) => {
   await request.post("/api/test/memory", { data: { available_gb: 16, sustain_s: 20 } });
   const r = await request.post("/api/jobs", { multipart: {
     files: { name: "sample-tables.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(SAMPLE) },
-    settings: JSON.stringify({ engine: "docling", preset: "fast", overrides: {}, force: false }),
+    settings: JSON.stringify({ preset: "fast", overrides: {}, force: false }),
   } });
   expect(r.ok()).toBeTruthy();
   job = (await r.json())[0].id;
