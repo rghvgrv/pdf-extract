@@ -14,7 +14,7 @@ from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import read_form
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
-from pdf_extract.tables.merge import continues_on, merge_tables, page_part
+from pdf_extract.tables.merge import continues_on, may_continue, merge_tables, page_part
 from pdf_extract.tables.recover import (include_header_above, side_by_side, table_footnotes, text_tables)
 
 
@@ -46,6 +46,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
 
     ctx = {"wm": wm, "run": run, "settings": settings, "page": page_info, "llm_down": False}
     pieces, replacements, covered = [], [], {}
+    replaced = {}                       # Docling item id or table id -> its entry in replacements
 
     def ruled_box(comp):
         h, v = comp
@@ -111,6 +112,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                     cap = item.caption_text(doc) or ""
                     if t["title"] and t["title"] not in cap and not title_kept:   # a title row read off the table
                         cap = (cap + "\n\n" if cap else "") + t["title"]
+                    replaced[id(item)] = len(replacements)
                     replacements.append((item.export_to_markdown(doc=doc),
                                          (cap + "\n\n" if cap else "")
                                          + "\n\n".join(table_to_markdown(x["columns"], x["rows"])
@@ -221,6 +223,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             if inside:
                 doc.delete_items(node_items=inside)
             covered.setdefault(page_no, []).append(rb)
+            replaced[id(t)] = len(replacements)
             replacements.append((key, (t["title"] + "\n\n" if t["title"] else "")
                                  + table_to_markdown(t["columns"], t["rows"])
                                  + "".join("\n\n" + n for n in t["notes"]),
@@ -235,15 +238,58 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             (table_footnotes(pdf[t["page"] - 1], bbox, wm, page_info(t["page"])["fills"]) if bbox else [])
         t["parts"] = [page_part(t)]
     pieces.sort(key=lambda t: (t["page"] or 0, t["top"]))
+
+    def n_cols(t):                      # without the Group column added for group headings
+        return len(t["columns"]) - (t["columns"][:1] == ["Group"])
+
+    def read_on(prev, piece):
+        """piece read again with prev's columns, if it is at the top of its page (no text
+        above it); None if that does not give prev's columns."""
+        page = pdf[piece["page"] - 1]
+        bbox = piece["grid"].get("bbox")
+        if not bbox or texts_in(doc, piece["page"], pymupdf.Rect(page.rect.x0, page.rect.y0, page.rect.x1, bbox[1])):
+            return None
+        xs = prev["colX"]
+        box = pymupdf.Rect(min(bbox[0], xs[0]) - 1, bbox[1] - 1, bbox[2] + 1, bbox[3] + 1)
+        try:
+            again = read_table(page, piece["page"], box, ctx, cols=xs)
+        except Exception:
+            return None
+        if again is None or n_cols(again) != n_cols(prev):
+            return None
+        keep = ("source", "note", "page", "pageEnd", "top", "caption", "mergedParts", "itemId", "followsId")
+        again.update({k: piece[k] for k in keep})
+        again["footnotes"] = again.pop("notes", []) + piece["footnotes"]
+        again["parts"] = [page_part(again)]
+        again["layout"]["evidence"].insert(0, f"columns from the table's part on page {prev['pageEnd']}")
+        return again
+
     tables = []
     for piece in pieces:
         prev = tables[-1] if tables else None
-        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1 \
-                and continues_on(prev, piece):
-            if merge_tables(prev, piece):
+        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1:
+            joins = continues_on(prev, piece)
+            if joins and merge_tables(prev, piece):
                 continue
-            run.warn(f"the table on page {piece['page']} seems to continue the one on page "
-                     f"{prev['page']} but has a different number of columns - kept apart")
+            # the same table, but a column empty on this page or a header cell read as two:
+            # read again with prev's columns, joined if that makes it fit
+            again = read_on(prev, piece) if n_cols(prev) != n_cols(piece) \
+                and may_continue(prev, piece) else None
+            if again is not None and (joins or continues_on(prev, again)) and merge_tables(prev, again):
+                # document.md shows this page's part as now read
+                item = next((it for it in docling_items if id(it) == piece["itemId"]), None)
+                cap = (item.caption_text(doc) or "") if item is not None else piece.get("title") or ""
+                new = (cap + "\n\n" if cap else "") + table_to_markdown(again["columns"], again["rows"])
+                which = f"the table on page {piece['page']}, continued from page {prev['page']}"
+                k = replaced.get(piece["itemId"] if item is not None else id(piece))
+                if k is not None:
+                    replacements[k] = (replacements[k][0], new, which)
+                elif item is not None:
+                    replacements.append((item.export_to_markdown(doc=doc), new, which))
+                continue
+            if joins:
+                run.warn(f"the table on page {piece['page']} seems to continue the one on page "
+                         f"{prev['page']} but has a different number of columns - kept apart")
         tables.append(piece)
 
     unique, seen = [], {}

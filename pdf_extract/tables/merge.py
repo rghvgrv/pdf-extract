@@ -29,12 +29,31 @@ def continues_on(prev, nxt):
         return True
     if nxt["layout"]["layout"] == "key-value":
         return False                 # two field lists only join when marked "Continued"
-    same_header = nxt["layout"]["headerRows"] >= 1 and \
-        [normalize_text(x) for x in a] == [normalize_text(x) for x in b]
+    same_header = nxt["layout"]["headerRows"] >= 1 and _same_header(a, b)
     no_header = nxt["layout"]["headerRows"] == 0 or all(re.fullmatch(r"Column \d+", x) for x in b)
     xa, xb = prev.get("colX") or [], nxt.get("colX") or []
     aligned = bool(xa) and len(xa) == len(xb) and all(abs(p - q) <= 15 for p, q in zip(xa, xb))
     return same_header or (no_header and aligned)
+
+
+def may_continue(prev, nxt):
+    """Could nxt still be the rest of prev when continues_on says no: same
+    layout, no caption of its own, prev's column edges known, but another
+    number of columns (an empty column on the next page is not found from the
+    white space, a header cell read as two). Then nxt is read again with
+    prev's columns (extract.py) and merged if continues_on agrees."""
+    cap = nxt.get("caption") or ""
+    if cap and not re.search(r"\bcont(?:inued|'d|d|\.)", cap, re.I) \
+            and normalize_text(cap) != normalize_text(prev.get("caption") or ""):
+        return False
+    return bool(prev.get("colX")) and prev["layout"]["layout"] == nxt["layout"]["layout"] != "key-value" \
+        and {prev["source"], nxt["source"]} <= {"pdf", "pdf-text"}
+
+
+def _same_header(a, b):
+    """Two header rows alike, also when one wraps its words over another line."""
+    def key(cells): return [re.sub(r"[\s\-]+", "", normalize_text(c)) for c in cells]   # noqa: E731
+    return key(a) == key(b)
 
 
 def page_part(t):
@@ -45,32 +64,32 @@ def page_part(t):
 def merge_tables(prev, nxt):
     """Append the next page's part of a table to prev; False if the column
     counts differ. Rows on the next page before its first group heading
-    belong to the last group of the page before."""
-    prev.setdefault("parts", [page_part(prev)])
-    p_group, n_group = prev["columns"][:1] == ["Group"], nxt["columns"][:1] == ["Group"]
+    belong to the last group of the page before. prev is only changed when
+    the parts are joined."""
+    p_cols, p_rows = prev["columns"], prev["rows"]
+    p_group, n_group = p_cols[:1] == ["Group"], nxt["columns"][:1] == ["Group"]
     if p_group and not n_group:
         nxt = dict(nxt, columns=["Group"] + nxt["columns"], rows=[[""] + list(r) for r in nxt["rows"]])
     elif n_group and not p_group:
-        prev["columns"] = ["Group"] + prev["columns"]
-        prev["rows"] = [[""] + list(r) for r in prev["rows"]]
-    if prev["columns"][:1] == ["Group"] and prev["rows"]:
-        carry = prev["rows"][-1][0]
+        p_cols, p_rows = ["Group"] + p_cols, [[""] + list(r) for r in p_rows]
+    if p_cols[:1] == ["Group"] and p_rows:
+        carry = p_rows[-1][0]
         rows = [list(r) for r in nxt["rows"]]
         for r in rows:
             if r[0]:
                 break
             r[0] = carry
         nxt = dict(nxt, rows=rows)
-    if len(prev["columns"]) != len(nxt["columns"]):
+    if len(p_cols) != len(nxt["columns"]):
         return False
-
-    def norm(cells): return [normalize_text(c) for c in cells]            # noqa: E731
-    same_header = norm(prev["columns"]) == norm(nxt["columns"])
+    prev["columns"], prev["rows"] = p_cols, p_rows
+    prev.setdefault("parts", [page_part(prev)])
+    same_header = _same_header(prev["columns"], nxt["columns"])
     generic = all(re.fullmatch(r"Column \d+", c) for c in nxt["columns"])
     rows = [] if same_header or generic else \
         [["" if re.fullmatch(r"Column \d+", c) else c for c in nxt["columns"]]]
     rows += [list(r) for r in nxt["rows"]]
-    rows = [r for r in rows if norm(r) != norm(prev["columns"])]
+    rows = [r for r in rows if not _same_header(r, prev["columns"])]
     if rows and prev["rows"]:
         first = rows[0]
         key_fill = sum(1 for r in prev["rows"] if r and r[0]) / len(prev["rows"])

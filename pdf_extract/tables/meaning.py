@@ -439,9 +439,10 @@ def check_meaning(reply, grid, rules):
             "corrected": corrected}, None
 
 
-def assemble(grid, title_rows, header_rows, layout, continuations, groups=()):
+def assemble(grid, title_rows, header_rows, layout, continuations, groups=(), keep_empty=False):
     """(columns, rows, title, fields) from the grid and the decisions. Group
-    heading rows become a Group column on the rows under them."""
+    heading rows become a Group column on the rows under them. keep_empty: keep
+    columns with no text (columns taken from the table's part on the page before)."""
     nr, nc = grid.n_rows, grid.n_cols
     cover = grid.covering()
     title = " ".join(c.text for c in grid.cells if c.row < title_rows and c.words)
@@ -484,7 +485,7 @@ def assemble(grid, title_rows, header_rows, layout, continuations, groups=()):
         else:
             body.append(row)
             labels.append(group)
-    keep = [j for j in range(nc) if columns[j] or any(row[j] for row in body)]
+    keep = [j for j in range(nc) if keep_empty or columns[j] or any(row[j] for row in body)]
     columns = [columns[j] or f"Column {k + 1}" for k, j in enumerate(keep)]
     body = [[row[j] for j in keep] for row in body]
     pairs_kept = [(g, row) for g, row in zip(labels, body) if any(row)]
