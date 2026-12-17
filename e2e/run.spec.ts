@@ -107,7 +107,8 @@ test("Setup panel shows the configured models and no model selector", async ({ p
   await expect(models).toBeVisible({ timeout: 60_000 });
   await expect(models).toContainText(/Text model: \S+ · (installed|missing)/);
   await expect(models).toContainText(/Vision model: \S+ · (installed|missing)/);
-  for (const option of await page.locator("select option").allTextContents()) {
+  // the MinerU tier list (M4) names tiers, not LLMs
+  for (const option of await page.locator("select:not([aria-label=\"MinerU tier\"]) option").allTextContents()) {
     expect(option).not.toMatch(/qwen|llama|model/i);
   }
   await expect(models.locator("select, input")).toHaveCount(0);
@@ -201,6 +202,12 @@ test("Both: the Compare screen opens and a table's Cells tab shows the legend", 
   await expect(page.getByTestId("mineru-tiles-tables")).toBeVisible();
   await page.getByRole("link", { name: "Compare tables" }).click();
   await expect(page.getByTestId("not-proof")).toContainText("not proof that either is correct");
+  // M3: both engines' boxes, one colour each; Go to page outlines the match in both
+  await expect(page.locator("[data-testid=box][data-kind=docling]").first()).toBeAttached();
+  await expect(page.locator("[data-testid=box][data-kind=mineru]").first()).toBeAttached();
+  await page.getByTestId("matches").getByRole("button", { name: "Go to page" }).first().click();
+  await expect(page.locator("[data-testid=flash-box][data-key^=docling-]").first()).toBeVisible();
+  await expect(page.locator("[data-testid=flash-box][data-key^=mineru-]").first()).toBeVisible();
   await page.getByTestId("matches").getByRole("button", { name: "Open" }).first().click();
   await expect(page.getByTestId("legend")).toContainText("differs");
   await expect(page.getByTestId("measures")).toContainText("text-layer check");

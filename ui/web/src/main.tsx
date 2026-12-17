@@ -6,6 +6,7 @@ import History from "./pages/History";
 import Run from "./pages/Run";
 import Results from "./pages/Results";
 import Compare from "./pages/Compare";
+import Quality from "./pages/Quality";
 import "./styles.css";
 
 function App() {
@@ -26,6 +27,7 @@ function App() {
           <Route path="/jobs/:id" element={<Run />} />
           <Route path="/jobs/:id/results" element={<Results />} />
           <Route path="/jobs/:id/compare" element={<Compare />} />
+          <Route path="/jobs/:id/quality" element={<Quality />} />
           <Route path="*" element={<p>Page not found.</p>} />
         </Routes>
       </main>

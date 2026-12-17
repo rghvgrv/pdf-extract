@@ -1,0 +1,115 @@
+// 7 (M3) review tools: boxes on the page, the Quality screen and its offline report. One Fast run of
+// sample-tables, made through the API, serves every test.
+import { expect, test } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const SAMPLE = path.join(process.env.E2E_ROOT || path.resolve("../.."), "Doc", "sample-tables.pdf");
+
+test.describe.configure({ mode: "serial" });
+
+let job = "";
+let doc: any = null;
+
+test.beforeAll(async ({ request }) => {
+  test.setTimeout(15 * 60_000);
+  await request.post("/api/test/memory", { data: { available_gb: 16, sustain_s: 20 } });
+  const r = await request.post("/api/jobs", { multipart: {
+    files: { name: "sample-tables.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(SAMPLE) },
+    settings: JSON.stringify({ engine: "docling", preset: "fast", overrides: {}, force: false }),
+  } });
+  expect(r.ok()).toBeTruthy();
+  job = (await r.json())[0].id;
+  await expect.poll(async () => (await (await request.get(`/api/jobs/${job}`)).json()).status,
+    { timeout: 15 * 60_000, intervals: [2000] }).toBe("done");
+  doc = await (await request.get(`/api/jobs/${job}/document`)).json();
+});
+
+test("Go to page on every table outlines a box over the table, scaled from PDF points", async ({ page }, info) => {
+  test.setTimeout(5 * 60_000);
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByRole("tab", { name: /Tables/ }).click();
+  const cards = page.getByTestId("table-card");
+  await expect(cards).toHaveCount(29);
+  const shots = new Set([1, 5, 12, 20, 29]);           // saved for the check by eye
+  for (const t of doc.tables) {
+    const part = t.parts[0];
+    await cards.nth(t.tableNumber - 1).getByRole("button", { name: "Go to page" }).click();
+    const flash = page.locator(`[data-testid=flash-box][data-key="table-${t.tableNumber}-0"]`);
+    await expect(flash).toBeVisible();
+    const canvas = await page.locator(`.page-box[data-page="${part.page}"] canvas`).boundingBox();
+    const box = await flash.boundingBox();
+    const k = canvas!.width / doc.file.pageSizes[0].widthPt;
+    const [x0, y0, x1, y1] = part.bbox;
+    expect(Math.abs(box!.x - (canvas!.x + x0 * k))).toBeLessThan(2);
+    expect(Math.abs(box!.y - (canvas!.y + y0 * k))).toBeLessThan(2);
+    expect(Math.abs(box!.width - (x1 - x0) * k)).toBeLessThan(2);
+    expect(Math.abs(box!.height - (y1 - y0) * k)).toBeLessThan(2);
+    expect(box!.y).toBeGreaterThanOrEqual(canvas!.y - 1);   // on the page, not off its edge
+    expect(box!.y + box!.height).toBeLessThanOrEqual(canvas!.y + canvas!.height + 1);
+    if (shots.has(t.tableNumber)) {
+      await page.waitForTimeout(300);                          // let the page canvas finish drawing
+      await page.locator(".pane").first().screenshot({ path: info.outputPath(`table-${t.tableNumber}.png`) });
+    }
+  }
+  // the outline fades and goes after 3 s
+  await expect(page.getByTestId("flash-box")).toHaveCount(0, { timeout: 6000 });
+});
+
+test("Show boxes draws every box; clicking a box opens its card", async ({ page }) => {
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByLabel("Show boxes").check();
+  const parts = doc.tables.reduce((n: number, t: any) => n + t.parts.length, 0);
+  await expect(page.locator("[data-testid=box][data-kind=table]")).toHaveCount(parts);
+  const t = doc.tables[6];
+  await page.getByRole("button", { name: `Go to page ${t.parts[0].page}`, exact: true }).click();
+  await page.locator(`[data-testid=box][data-key="table-${t.tableNumber}-0"]`).click();
+  await expect(page.getByRole("tab", { name: /Tables/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(`#card-table-${t.tableNumber}`)).toHaveClass(/focus/);
+  await expect(page.locator(`#card-table-${t.tableNumber}`)).toBeInViewport();
+});
+
+test("Merged cells are shown as approximate, never exact", async ({ page }) => {
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByRole("tab", { name: /Tables/ }).click();
+  const badges = page.getByTestId("span-badge");
+  await expect(badges.first()).toBeVisible();
+  await expect(badges.first()).toContainText("approximate positions");
+  await expect(page.locator("td.span-approx").first()).toHaveAttribute("title", /approximate/);
+});
+
+test("Quality numbers on screen match document.json exactly", async ({ page }) => {
+  const q = doc.quality;
+  await page.goto(`/jobs/${job}/quality`);
+  await expect(page.getByTestId("q-text")).toHaveText(`${q.textRetention} %`);
+  await expect(page.getByTestId("q-check")).toHaveText(String(q.toCheck.length));
+  const low = doc.tables.filter((t: any) => t.confidence === "low").length;
+  await expect(page.getByTestId("q-low")).toHaveText(String(low));
+  const count = (c: string) => doc.tables.filter((t: any) => t.confidence === c).length;
+  await expect(page.getByTestId("q-conf")).toHaveText(`high ${count("high")} · medium ${count("medium")} · low ${count("low")}`);
+  for (const p of q.pages) {
+    await expect(page.getByTestId(`bar-${p.page}`)).toHaveAttribute("aria-label",
+      `Page ${p.page}: ${p.retention == null ? "-" : `${p.retention} %`}`);
+  }
+  await page.getByTestId(`bar-${q.pages.length}`).click();
+  await expect(page.getByTestId("current-page")).toContainText(`Page ${q.pages.length} /`);
+});
+
+test("The downloaded report is one self-contained file that opens offline", async ({ page, browser }) => {
+  await page.goto(`/jobs/${job}/quality`);
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download report" }).click()]);
+  expect(download.suggestedFilename()).toBe("sample-tables_quality.html");
+  const file = test.info().outputPath("report.html");
+  await download.saveAs(file);
+  const html = fs.readFileSync(file, "utf-8");
+  expect(html).not.toMatch(/<script|<link|src=|https?:\/\//i);
+  const offline = await browser.newContext({ offline: true });
+  const p = await offline.newPage();
+  await p.goto(pathToFileURL(file).href);
+  await expect(p.locator("h1")).toContainText("sample-tables.pdf");
+  await expect(p.locator(".tile").first()).toContainText(`${doc.quality.textRetention} %`);
+  await expect(p.locator("table").first().locator("tr")).toHaveCount(doc.quality.pages.length + 1);
+  await offline.close();
+});

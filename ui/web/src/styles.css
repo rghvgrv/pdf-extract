@@ -168,7 +168,23 @@ main { padding: 1rem 1.2rem; }
 .thumb { padding: .2rem; display: flex; flex-direction: column; align-items: center; gap: .1rem; font-size: .75rem; }
 .thumb.on { border-color: var(--accent); }
 .pages { flex: 1; overflow: auto; padding: 8px 16px; background: var(--code); position: relative; }
-.page-box { margin: 0 auto 12px; width: fit-content; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); background: #fff; }
+.page-box { margin: 0 auto 12px; width: fit-content; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); background: #fff;
+  position: relative; }
+/* M3: boxes over the page (bbox in PDF points × zoom) */
+/* drawn outside the box (outline, not border), so it never covers the table's own edge rows */
+.outline { position: absolute; padding: 0; border: 0; border-radius: 2px; background: transparent;
+  outline: 2px solid var(--k); outline-offset: 1px; --k: #2563eb; }
+button.outline:hover { background: color-mix(in srgb, var(--k) 12%, transparent); }
+.outline.flash { pointer-events: none; outline-width: 3px; box-shadow: 0 0 0 7px color-mix(in srgb, var(--k) 25%, transparent);
+  animation: fade 3s ease-in forwards; }
+@keyframes fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.k-table { --k: #2563eb; } .k-chart { --k: #c026d3; } .k-image { --k: #ea580c; }
+.k-docling { --k: #2563eb; } .k-mineru { --k: #16a34a; outline-style: dashed; }
+.box-legend i.k-mineru { border-style: dashed; }
+.box-legend { display: flex; gap: .8rem; flex-wrap: wrap; }
+.box-legend i { display: inline-block; width: 14px; height: 10px; border: 2px solid var(--k); vertical-align: middle; }
+.card.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+td.span-approx { outline: 1px dashed var(--warn); outline-offset: -3px; }
 .page-box canvas { display: block; }
 
 /* M4: engine choice, stage groups, Compare screen */
@@ -196,3 +212,11 @@ tr.repeated td, .sw.repeated { opacity: .45; font-style: italic; }
   .stage { grid-template-columns: 1.4rem 1fr; }
   .stage .stage-text { grid-column: 2; text-align: left; }
 }
+
+/* M3: Quality screen */
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 140px; padding: .3rem 0 1.4rem; overflow-x: auto; }
+.bar-col { position: relative; flex: 0 0 22px; height: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: transparent; display: flex; align-items: flex-end; }
+.bar-fill { display: block; width: 100%; background: var(--ok); border-radius: 2px 2px 0 0; }
+.bar-col.low .bar-fill { background: var(--bad); }
+.bar-label { position: absolute; bottom: -1.2rem; left: 0; right: 0; font-size: .7rem; color: var(--muted); text-align: center; }

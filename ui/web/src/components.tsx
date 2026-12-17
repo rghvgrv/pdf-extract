@@ -33,14 +33,18 @@ export function Command({ text }: { text: string }) {
   return <span className="command"><code>{text}</code> <Copy text={text} /></span>;
 }
 
-export function Grid({ columns, rows }: { columns: string[]; rows: Record<string, unknown>[] }) {
+// marks: "row,col" of cells to outline as approximate merged cells
+export function Grid({ columns, rows, marks }: { columns: string[]; rows: Record<string, unknown>[];
+  marks?: Set<string> }) {
   return (
     <div className="grid-wrap">
       <table className="grid">
         <thead><tr>{columns.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i}>{columns.map((c, j) => <td key={j}>{String(r[c] ?? "")}</td>)}</tr>
+            <tr key={i}>{columns.map((c, j) => marks?.has(`${i},${j}`)
+              ? <td key={j} className="span-approx" title="Merged cell, approximate position">{String(r[c] ?? "")}</td>
+              : <td key={j}>{String(r[c] ?? "")}</td>)}</tr>
           ))}
         </tbody>
       </table>

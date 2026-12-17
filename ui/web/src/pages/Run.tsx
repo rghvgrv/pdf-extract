@@ -217,6 +217,7 @@ export default function Run() {
           </>}
           <div className="actions">
             <Link className="button primary" to={`/jobs/${id}/results`}>Open results</Link>
+            <Link className="button" to={`/jobs/${id}/quality`}>Quality</Link>
             {job.engine === "both" && <Link className="button" to={`/jobs/${id}/compare`}>Compare tables</Link>}
             <a className="button" href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
           </div>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, Job } from "../api";
-import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
+import PdfViewer, { Box, PdfViewerHandle } from "../PdfViewer";
+import { Doc, tableBoxes } from "./Results";
 
 // compare.json (ui/engines/compare.py, plan 8.6)
 interface Measures { agreement: number | null; structure: number; content: number;
@@ -45,12 +46,29 @@ export default function Compare() {
   const [open, setOpen] = useState<Match | null>(null);
   const [tab, setTab] = useState<"Cells" | "Structure" | "Pages">("Cells");
   const viewer = useRef<PdfViewerHandle>(null);
+  const [boxes, setBoxes] = useState<Box[]>([]);
 
   useEffect(() => {
     api.job(id).then(setJob).catch((e) => setError(String(e)));
     api.compare<CompareJson>(id).then(setData).catch((e) => setError(String(e.message || e)));
+    // M3: both engines' table boxes, one colour each
+    Promise.all((["docling", "mineru"] as const).map((e) => api.document<Doc>(id, e)
+      .then((d) => d.tables.flatMap((t) => tableBoxes(t, e, `${e === "docling" ? "Docling" : "MinerU"} t${t.tableNumber}`)
+        .map((b) => ({ ...b, key: `${e}-${b.key}` }))))
+      .catch(() => [] as Box[]))).then((all) => setBoxes(all.flat()));
   }, [id]);
   const go = (n: number) => viewer.current?.goToPage(n);
+  // a match's boxes: Docling "t3" is table 3 of the Docling document, and so on
+  const matchBoxes = (m: Match) => boxes.filter((b) => {
+    const [e, , n] = b.key.split("-");
+    return (e === "docling" ? m.docling : m.mineru).includes(`t${n}`);
+  });
+  const show = (m: Match) => viewer.current?.goToPage(firstPage(m.pages.docling), matchBoxes(m));
+  const openBox = (b: Box) => {
+    const [e, , n] = b.key.split("-");
+    const m = data?.matches.find((x) => (e === "docling" ? x.docling : x.mineru).includes(`t${n}`));
+    if (m) { setOpen(m); setTab("Cells"); show(m); }
+  };
 
   if (error) return <p className="error">{error}</p>;
   if (!job || !data) return <p className="muted">Loading…</p>;
@@ -66,9 +84,11 @@ export default function Compare() {
       <p className="notice" data-testid="not-proof">Agreement between Docling and MinerU is not proof that either is
         correct. Only the text-layer check verifies values, and only on digital pages: it looks for each cell's words in
         the PDF's own text inside the table's box.</p>
+      <p className="box-legend small" data-testid="box-legend"><span><i className="k-docling" /> Docling table box</span>
+        <span><i className="k-mineru" /> MinerU table box</span><span className="muted">Click a box to open its match.</span></p>
       <div className="split">
         <div className="pane" style={{ width: "42%" }}>
-          <PdfViewer ref={viewer} url={`/api/jobs/${id}/pdf`} />
+          <PdfViewer ref={viewer} url={`/api/jobs/${id}/pdf`} boxes={boxes} onBox={openBox} showBoxes />
         </div>
         <div className="handle" aria-hidden />
         <div className="pane right"><div className="tab-body">
@@ -100,8 +120,8 @@ export default function Compare() {
                       {m.uncertain && <span className="badge conf-medium">uncertain, check by eye</span>}</td>
                     <td>{m.pages.docling} / {m.pages.mineru}</td>
                     <td>{pct(m.measures.agreement)}</td>
-                    <td><button type="button" className="small-btn" onClick={() => go(firstPage(m.pages.docling))}>Go to page</button>{" "}
-                      <button type="button" className="small-btn" onClick={() => { setOpen(m); setTab("Cells"); go(firstPage(m.pages.docling)); }}>
+                    <td><button type="button" className="small-btn" onClick={() => show(m)}>Go to page</button>{" "}
+                      <button type="button" className="small-btn" onClick={() => { setOpen(m); setTab("Cells"); show(m); }}>
                         Open</button></td>
                   </tr>))}</tbody>
               </table>
@@ -208,6 +228,8 @@ function Structure({ m }: { m: Match }) {
       <table className="grid"><thead><tr><th /><th>Docling / MinerU</th></tr></thead>
         <tbody>{rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>
       {m.spans.unknown.length > 0 && <p className="muted">Merged cells unknown for {m.spans.unknown.join(" and ")}.</p>}
+      <p className="muted small">Docling merged-cell positions are approximate: its spans are in grid rows, which can differ
+        from data rows where wrapped lines were joined or group rows removed.</p>
       {st.column_header_diffs.length > 0 && <>
         <h3>Column headers that differ</h3>
         <ul>{st.column_header_diffs.map((d, i) => <li key={i}>“{d.docling_header}” / “{d.mineru_header}”</li>)}</ul>

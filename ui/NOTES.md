@@ -169,3 +169,40 @@ Run 2026-12-17, one heavy run at a time, free RAM checked before each (9.1 to 9.
 | Compare screen | PASS: Playwright "Both: the Compare screen…" in 2.3 min (Both job on sample-tables → Done, 29 Docling tables, MinerU tiles; Compare shows "not proof that either is correct"; Open → legend and the text-layer measure) |
 | `arch/decisions.md` | Updated: licence checked in the installed package, why MinerU is now included, rule 5 switches |
 | Version pin | 4.4.6 in the README, here, and the install command (`mineru==4.4.6`) |
+
+## M3: review tools
+
+Built after M4, as the plan's order says. The pipeline is unchanged: `git diff` on `pdf_extract/` and `extract_pdfs.py` is empty, and `test_extract_pdfs.py` prints all checks passed. So the baseline comparison from M4 still holds.
+
+### What was built
+
+- **Boxes on the page (7.1).**
+  - PdfViewer draws `bbox` values (PDF points, top-left origin) scaled by the zoom over each page canvas.
+  - Go to page on a table, chart or image scrolls to the box and outlines it. The outline fades out and is removed after 3 s.
+  - A merged table outlines every part.
+  - Show boxes draws every table, chart and image box, with one colour per kind. Chart pictures and MinerU table crops are drawn once, as their chart or table.
+  - Clicking a box opens its card.
+  - The outline is a CSS `outline` drawn outside the box. The first version used a 3 px inner border, which covered the last row of a table at 68 % zoom: the bbox was right (its bottom is within 0.3 pt of the table's bottom ruling line), but the drawing hid the edge row.
+- **Merged cells.** Table cards show "N merged cells, approximate positions" and outline those cells dashed, with a tooltip saying they are approximate. Spans are in grid rows, and grid rows can differ from data rows (M1 known limit), so they are never shown as exact. `spans: null` shows "merged cells unknown". On Compare, the Structure tab says the Docling positions are approximate.
+- **Compare screen boxes (8.6 with M3).** Both engines' table boxes are drawn, Docling solid blue and MinerU dashed green, shown by default. Go to page and Open outline the match's tables in both engines. Clicking a box opens its match.
+- **Quality screen (7.2), `/jobs/:id/quality`** (`?engine=mineru` for MinerU). Every number is shown as stored in `document.json`:
+  - headline: `quality.textRetention`, `toCheck` count, low-confidence tables;
+  - text kept per page as bars, with pages under 95 % in red; a click opens the page;
+  - the to-check list, with Go to page (and the table outline) and Open card (`/results?table=N`);
+  - tables by confidence, with the low ones and their flags;
+  - key facts with found / not found, only when the LLM ran;
+  - scanned pages with their OCR confidence.
+  - MinerU tables have no confidence, so that section says "Not rated".
+- **Download report.** One self-contained HTML file built in the browser: inline CSS, no scripts, no links or external references.
+
+### Done when (7)
+
+| Check | Result |
+| --- | --- |
+| sample-tables: Go to page on every table outlines a box covering the table | PASS. Playwright: for all 29 tables the outline exists and matches `parts[0].bbox` × (canvas width / 612 pt) within 2 px on x, y, width and height, and lies on the page; it is gone after 3 s. By eye on 5 tables (1, 5, 12, 20, 29, screenshots from the test): each outline surrounds the whole table, edge rows included |
+| Quality numbers match `document.json` exactly | PASS. Playwright compares the headline (text kept, to check, low-confidence tables), the confidence counts and every page bar's value with `document.json` |
+| Downloaded report opens offline | PASS. Playwright: the file is `sample-tables_quality.html`, contains no `<script`, `<link`, `src=` or `http(s)://`, and opens from `file://` in an offline browser context with the headline and one row per page |
+| Compare screen boxes | PASS. The Both test now also checks Docling and MinerU boxes are drawn and Go to page outlines the match in both engines |
+| Playwright, whole suite on a fresh data folder (`E2E_RUN=m3`) | PASS: 16 passed in 4.9 min (5 M3 tests + 11 earlier). An M2 test ("no model selector") failed once on the M4 MinerU tier list, whose options mention "models"; the check now leaves out that list, which names MinerU tiers, not LLMs |
+| `uv run pytest tests/` (final, MinerU installed) | PASS: 67 passed, 0 failed, 0 skipped in 29.8 min, including the `_handle` test fixed in M4 |
+| `test_extract_pdfs.py` | PASS: all checks passed; no pipeline changes |
