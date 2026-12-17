@@ -202,3 +202,27 @@ td.span-approx { outline: 1px dashed var(--warn); outline-offset: -3px; }
 .rebuilt-view { height: 70vh; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .diff-page { margin: .6rem 0; }
 .diff-page img { max-width: 100%; border: 1px solid var(--line); }
+
+/* Friendlier pages */
+.dropzone.big { display: flex; flex-direction: column; gap: .3rem; padding: 2.6rem 1rem; position: relative; }
+.dropzone.big strong { font-size: 1.15rem; color: var(--text); }
+button.big { font-size: 1.1rem; padding: .65rem 2.2rem; }
+.actions.extract { align-items: center; margin-top: 0; }
+.more .fields label { display: flex; gap: .4rem; align-items: center; }
+.more .panel-head { margin-top: 1rem; }
+.summary-tab .headline { font-size: 1.1rem; font-weight: 600; margin-top: 0; }
+.to-check { padding-left: 1.1rem; }
+.to-check li { margin: .3rem 0; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-weight: 600; }
+button.link:disabled { color: var(--text); text-decoration: none; }
+.fields-list { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: .4rem 0; }
+.fields-list div { display: contents; }
+.fields-list dt { color: var(--muted); }
+.fields-list dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .presets { grid-template-columns: 1fr; }
+  .tiles { grid-template-columns: repeat(4, 1fr); }
+  .stage { grid-template-columns: 1.4rem 12rem 1fr; }
+}
+.tabs { flex-wrap: wrap; }
+.preset .badge { align-self: flex-start; margin-left: 0; }

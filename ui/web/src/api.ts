@@ -138,8 +138,15 @@ export const api = {
   },
 };
 
-export const STAGES = ["Parse", "Clean text", "Tables", "Images + charts", "Markdown + contacts",
-  "Analysis + key facts", "Accuracy check"];
+// what each of the pipeline's 7 steps is called on screen: while it runs, and once done
+export const STEPS = [["Reading the PDF…", "Read the PDF"], ["Cleaning up the text…", "Cleaned up the text"],
+  ["Finding tables…", "Found the tables"], ["Looking at pictures and charts…", "Looked at pictures and charts"],
+  ["Writing out the text…", "Wrote out the text"], ["Writing a summary…", "Wrote a summary"],
+  ["Checking the result…", "Checked the result"]];
+
+export const PRESET_NAME: Record<string, string> = { fast: "Quick (no AI)", standard: "With summary",
+  full: "Full (AI + pictures)", custom: "Custom" };
+export const presetName = (p: string) => PRESET_NAME[p] ?? title(p);
 
 export function clock(seconds: number) {
   const s = Math.max(0, Math.round(seconds));

@@ -1,4 +1,4 @@
-// 6.4 end-to-end tests: the built UI served by the app, the real worker, Fast preset.
+// 6.4 end-to-end tests: the built UI served by the app, the real worker, the Quick (no AI) preset.
 import { APIRequestContext, expect, Page, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,12 +20,19 @@ async function cancelAll(request: APIRequestContext) {
   }
 }
 
-async function startRun(page: Page, files: string[], preset = "Fast") {
+const esc = (t: string) => t.replace(/[()+]/g, "\\$&");
+
+async function openSetup(page: Page) {
   await page.goto("/");
+  await page.getByText("More options").click();
   await expect(page.getByTestId("models")).toBeVisible({ timeout: 60_000 });
+}
+
+async function startRun(page: Page, files: string[], preset = "Quick (no AI)") {
+  await openSetup(page);
   await page.getByTestId("file-input").setInputFiles(files);
-  await page.locator(".preset").filter({ has: page.locator("strong", { hasText: new RegExp(`^${preset}$`) }) }).click();
-  await page.getByRole("button", { name: /^Start/ }).click();
+  await page.locator(".preset").filter({ has: page.locator("strong", { hasText: new RegExp(`^${esc(preset)}$`) }) }).click();
+  await page.getByRole("button", { name: /^Extract/ }).click();
 }
 
 const jobId = (page: Page) => page.url().split("/jobs/")[1].split("/")[0];
@@ -36,7 +43,7 @@ test.beforeEach(async ({ request }) => {
 
 let sampleJob = "";
 
-test("Fast run of sample-tables reaches 100 % with 29 tables", async ({ page }) => {
+test("Quick run of sample-tables reaches 100 % with 29 tables", async ({ page }) => {
   test.setTimeout(15 * 60_000);
   await startRun(page, [SAMPLE]);
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
@@ -44,6 +51,7 @@ test("Fast run of sample-tables reaches 100 % with 29 tables", async ({ page }) 
   await expect(page.getByTestId("progress-label")).toContainText("100 %", { timeout: 15 * 60_000 });
   await expect(page.getByTestId("tiles-tables")).toContainText("29");
   await expect(page.getByTestId("job-status")).toHaveText("Done");
+  await expect(page.getByTestId("progress-label")).not.toContainText(/stage|step \d/i);   // plain words only
 });
 
 test("Results: 29 table cards, Go to page moves the viewer", async ({ page, request }) => {
@@ -76,7 +84,7 @@ test("Cancel from the UI, then Retry", async ({ page, request }) => {
   const first = jobId(page);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("dialog")).toContainText("Files from finished stages are kept.");
+  await expect(page.getByRole("dialog")).toContainText("Files from finished steps are kept.");
   await page.getByRole("button", { name: "Cancel extraction" }).click();
   const busy = page.getByRole("button", { name: "Cancelling…" });
   await expect(busy).toBeVisible();
@@ -94,7 +102,7 @@ test("Cancel a queued job: cancelled at once", async ({ page, request }) => {
   const queued = (await (await request.get("/api/jobs")).json()).find((j: any) => j.status === "queued");
   expect(queued).toBeTruthy();
   await page.goto(`/jobs/${queued.id}`);
-  await expect(page.getByTestId("job-status")).toHaveText("Queued");
+  await expect(page.getByTestId("job-status")).toHaveText("Waiting");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Cancel extraction" }).click();
   await expect(page.getByTestId("job-status")).toHaveText("Cancelled", { timeout: 5_000 });
@@ -102,9 +110,8 @@ test("Cancel a queued job: cancelled at once", async ({ page, request }) => {
 });
 
 test("Setup panel shows the configured models and no model selector", async ({ page }) => {
-  await page.goto("/");
+  await openSetup(page);
   const models = page.getByTestId("models");
-  await expect(models).toBeVisible({ timeout: 60_000 });
   await expect(models).toContainText(/Text model: \S+ · (installed|missing)/);
   await expect(models).toContainText(/Vision model: \S+ · (installed|missing)/);
   for (const option of await page.locator("select option").allTextContents()) {
@@ -119,11 +126,11 @@ test("Memory dialog: use the suggested preset, or start anyway", async ({ page, 
   await fakeMemory(request, 3.0);
   await startRun(page, [EMBEDDED]);
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("About 3 GB is available; Fast needs about 3.5 GB");
-  await dialog.getByRole("button", { name: /^Use Fast/ }).click();
+  await expect(dialog).toContainText("About 3 GB is free; Quick (no AI) needs about 3.5 GB");
+  await dialog.getByRole("button", { name: /^Use Quick \(no AI\) without/ }).click();
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
   const light = await (await request.get(`/api/jobs/${jobId(page)}`)).json();
-  expect(light.preset).toBe("custom");             // Fast with picture OCR off
+  expect(light.preset).toBe("custom");             // Quick with picture OCR off
   expect(light.settings).toMatchObject({ llm: false, vision: false, ocr: false });
   expect(light.forced).toBeFalsy();
   await cancelAll(request);
@@ -148,12 +155,12 @@ test("A low-memory event shows the amber banner", async ({ page, request }) => {
   await page.goto(`/jobs/${job.id}`);
   await expect(page.getByTestId("job-status")).toHaveText("Running", { timeout: 60_000 });
   await fakeMemory(request, 1.2, 0);
-  await expect(page.locator(".banner.low")).toContainText("Low memory: 1.2 GB available", { timeout: 15_000 });
+  await expect(page.locator(".banner.low")).toContainText("Low memory: 1.2 GB free", { timeout: 15_000 });
   await fakeMemory(request, 16);
   await cancelAll(request);
 });
 
-test("Ollama stopped: the page says so and only Fast can be chosen", async ({ page }) => {
+test("Ollama stopped: the page says so and only Quick (no AI) can be chosen", async ({ page }) => {
   await page.route("**/api/setup", async (route) => {
     const res = await route.fetch();
     const s = await res.json();
@@ -162,10 +169,10 @@ test("Ollama stopped: the page says so and only Fast can be chosen", async ({ pa
     s.recommended.preset = "fast";
     await route.fulfill({ response: res, json: s });
   });
-  await page.goto("/");
+  await openSetup(page);
   await expect(page.getByTestId("ollama-state")).toHaveText("not running", { timeout: 60_000 });
-  await expect(page.getByText("only Fast can be used")).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^Fast/ })).toBeEnabled();
-  await expect(page.getByRole("radio", { name: /^Standard/ })).toBeDisabled();
-  await expect(page.getByRole("radio", { name: /^Full/ })).toBeDisabled();
+  await expect(page.getByText("only Quick (no AI) can be used")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /^Quick \(no AI\)/ })).toBeEnabled();
+  await expect(page.getByRole("radio", { name: /^With summary/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: /^Full \(AI/ })).toBeDisabled();
 });

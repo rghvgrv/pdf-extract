@@ -9,12 +9,13 @@ import PdfViewer, { Box, PdfViewerHandle } from "../PdfViewer";
 type BBox = number[] | null;
 export interface TableEntry { tableNumber: number; pages: string; caption: string; columns: string[]; rows: number;
   confidence: string | null; flags?: string[]; llm?: { status?: string }; csv: string; json: string; source?: string;
-  note?: string; bbox?: BBox; parts?: { page: number; bbox: BBox }[] }
+  note?: string; bbox?: BBox; parts?: { page: number; bbox: BBox }[]; layout?: string }
 interface ChartEntry { chartNumber: number; page: number; title: string; chartType: string; estimated: boolean;
   csv: string; json: string; image?: string; bbox?: BBox }
 interface ImageEntry { file: string; page: number; status: string; kind: string | null; description: string;
   ocrText: string; title: string; bbox?: BBox }
-export interface Doc { tables: TableEntry[]; charts: ChartEntry[]; images: ImageEntry[] }
+export interface Doc { tables: TableEntry[]; charts: ChartEntry[]; images: ImageEntry[];
+  quality?: { textRetention: number | null; toCheck: { what: string; why: string }[] } }
 
 interface DataFile { columns: string[]; data: Record<string, unknown>[]; spans?: number[][] | null;
   gridHeaderRows?: number }
@@ -35,7 +36,7 @@ function docBoxes(doc: Doc): Box[] {
 }
 const cardId = (b: Box) => (b.kind === "table" ? `card-${b.key.replace(/-\d+$/, "")}` : `card-${b.key}`);
 
-const TABS = ["Markdown", "Tables", "Charts", "Images", "Analysis", "Rebuild"] as const;
+const TABS = ["Summary", "Markdown", "Tables", "Charts", "Images", "Analysis", "Rebuild"] as const;
 type Tab = typeof TABS[number];
 
 const firstPage = (pages: string) => parseInt(String(pages), 10) || 1;
@@ -45,7 +46,7 @@ export default function Results() {
   const [job, setJob] = useState<Job | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [files, setFiles] = useState<string[] | null>(null);
-  const [tab, setTab] = useState<Tab>("Markdown");
+  const [tab, setTab] = useState<Tab>("Summary");
   const [left, setLeft] = useState(45);
   const [focus, setFocus] = useState("");
   const [params] = useSearchParams();
@@ -93,17 +94,17 @@ export default function Results() {
     return () => window.clearTimeout(t);
   }, [focus, tab]);
 
-  if (!job) return <p className="muted">Loading…</p>;
+  if (!job) return <p className="muted page">Loading…</p>;
   return (
     <div className="results">
       <header className="results-head">
         <div>
           <h1>{job.filename}</h1>
-          <p className="muted"><Link to={`/jobs/${id}`}>Run details</Link>
+          <p className="muted"><Link to={`/jobs/${id}`}>How the run went</Link>
             {job.status !== "done" && " · partial results: the run did not finish"}</p>
         </div>
         <div className="row">
-          {doc && <Link className="button" to={`/jobs/${id}/quality`}>Quality</Link>}
+          {doc && <Link className="button" to={`/jobs/${id}/quality`}>How good is it?</Link>}
           {doc && <ExportMenu id={id} doc={doc} />}
         </div>
       </header>
@@ -124,6 +125,12 @@ export default function Results() {
                 ))}
               </div>
               <div className="tab-body">
+                {tab === "Summary" && <Summary doc={doc} show={(n) => {
+                  const t = doc.tables.find((x) => x.tableNumber === n);
+                  setTab("Tables");
+                  setFocus(`card-table-${n}`);
+                  if (t) go(firstPage(t.pages), tableBoxes(t));
+                }} go={go} />}
                 {tab === "Markdown" && <MarkdownTab id={id} />}
                 {tab === "Tables" && doc.tables.map((t) => <TableCard key={t.tableNumber} id={id} t={t} go={go}
                   focus={focus === `card-table-${t.tableNumber}`} />)}
@@ -139,6 +146,38 @@ export default function Results() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+// what the run found, and the list of things worth a look: a click opens the table and its page
+function Summary({ doc, show, go }: { doc: Doc; show: (table: number) => void; go: Go }) {
+  const check = doc.quality?.toCheck ?? [];
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  const tablesToCheck = new Set(check.map((c) => Number(/table (\d+)/.exec(c.what)?.[1])).filter(Boolean));
+  const pictures = doc.images.filter((im) => im.status === "ok").length;
+  const kept = doc.quality?.textRetention;
+  return (
+    <div className="summary-tab">
+      <p className="headline" data-testid="summary-line">
+        {n(doc.tables.length, "table")}{tablesToCheck.size ? `, ${tablesToCheck.size} need${tablesToCheck.size === 1 ? "s" : ""} a look` : ""}
+        {" · "}{n(doc.charts.length, "chart")} · {n(pictures, "picture")}
+        {kept != null && ` · ${kept} % of the text kept`}</p>
+      {check.length ? (
+        <>
+          <h2>Worth a look ({check.length})</h2>
+          <ul className="to-check" data-testid="summary-to-check">{check.map((c, i) => {
+            const table = Number(/table (\d+)/.exec(c.what)?.[1]);
+            const page = Number(/page (\d+)/.exec(c.what)?.[1]);
+            return (
+              <li key={i}>
+                <button type="button" className="link" disabled={!table && !page}
+                  onClick={() => (table ? show(table) : go(page))}>{c.what}</button>: {c.why}
+              </li>);
+          })}</ul>
+        </>
+      ) : <p className="ok-text">Nothing needs a look.</p>}
+      <p className="muted small">The PDF is on the left: click a box on it to open what was read from there.</p>
     </div>
   );
 }
@@ -225,7 +264,7 @@ function TableCard({ id, t, go, focus }: { id: string; t: TableEntry; go: Go; fo
         <strong>Table {t.tableNumber} · page{merged ? "s" : ""} {t.pages} · {t.rows} × {t.columns.length}</strong>
         {t.confidence && <span className={`badge conf-${t.confidence}`}>{t.confidence}</span>}
         {merged && <span className="badge">merged across pages</span>}
-        {llm && <span className="badge">layout checked by LLM</span>}
+        {llm && <span className="badge">layout checked by AI</span>}
         {data && data.spans === null && <span className="badge" title="This table has no grid to read merged cells from">
           merged cells unknown</span>}
         {data && !!data.spans?.length && <span className="badge" data-testid="span-badge"
@@ -233,7 +272,10 @@ function TableCard({ id, t, go, focus }: { id: string; t: TableEntry; go: Go; fo
           {data.spans.length} merged cell{data.spans.length > 1 ? "s" : ""}, approximate positions</span>}
       </header>
       {t.caption && <p className="caption">{t.caption}</p>}
-      {data ? <Grid columns={data.columns} rows={data.data} marks={marks} /> : <p className="muted">Loading…</p>}
+      {!data ? <p className="muted">Loading…</p> : t.layout === "key-value" && data.columns.join() === "Field,Value" ? (
+        <dl className="fields-list" data-testid="field-list">{data.data.map((r, i) => (
+          <div key={i}><dt>{String(r.Field ?? "")}</dt><dd>{String(r.Value ?? "")}</dd></div>))}</dl>
+      ) : <Grid columns={data.columns} rows={data.data} marks={marks} />}
       <div className="row">
         <button type="button" className="small-btn" onClick={() => go(firstPage(t.pages), tableBoxes(t))}>Go to page</button>
         <a className="small-btn button" href={api.file(id, t.csv)} download>Download CSV</a>
