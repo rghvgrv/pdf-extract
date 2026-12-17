@@ -49,19 +49,6 @@ pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-h
 
 Docling downloads its models on the first run (internet needed once).
 
-### Optional: MinerU as a second engine (local UI only)
-
-The local UI (`python -m ui`) can also run [MinerU](https://github.com/opendatalab/MinerU) and compare its tables with Docling's. MinerU stays in its own environment, so the project's dependencies do not change. Tested version: **MinerU 4.4.6** (basic tier, CPU).
-
-```bash
-uv venv .mineru --python 3.12
-uv pip install --python .mineru "mineru==4.4.6"
-.mineru\Scripts\mineru-kit models download --tier basic     # Linux: .mineru/bin/mineru-kit
-.mineru\Scripts\mineru-kit models verify --tier basic
-```
-
-The UI finds `.mineru\Scripts\mineru-kit.exe` (Linux: `.mineru/bin/mineru-kit`) and runs it locally only: no `--remote`, no telemetry, no update check. MinerU's table values come from its own models, not from the PDF's text layer; the UI says so on every MinerU table.
-
 ## Usage
 
 ```bash
@@ -90,11 +77,11 @@ All tunable values (models, thresholds, chunk size...) are in `pdf_extract/confi
 
 ## Web UI
 
-A local web app on top of the same pipeline: upload PDFs, follow each run live, read the results next to the PDF, and compare Docling with MinerU. It listens on `127.0.0.1` only. The built frontend (`ui/web/dist`) is committed, so running it needs no Node.
+A local web app on top of the same pipeline: upload PDFs, follow each run live, and read the results next to the PDF. It listens on `127.0.0.1` only. The built frontend (`ui/web/dist`) is committed, so running it needs no Node.
 
 ### Start it
 
-1. Install as above (`uv sync`). Optional: Ollama for the Standard and Full presets, and MinerU for the MinerU and Both engines.
+1. Install as above (`uv sync`). Optional: Ollama, for the With summary and Full (AI + pictures) choices.
 2. Start the server from the repository folder:
    ```bash
    uv run python -m ui                 # or: .venv\Scripts\python.exe -m ui
@@ -106,30 +93,29 @@ A local web app on top of the same pipeline: upload PDFs, follow each run live, 
 |---|---|
 | `--port N` | another port (default 8765) |
 | `--data-dir PATH` | where jobs, uploads and events are kept (default `ui_data/`) |
-| `--output-root PATH` | where run folders go (default `OUTPUT_ROOT` in `pdf_extract/config.py`) |
+| `--output-root PATH` | where run folders go (default `OUTPUT_ROOT` in `pdf_ex### Try it by hand
 
-### Try it by hand
+1. **New run:** drop a PDF on the page, for example `Doc/sample-tables.pdf`.
+2. Pick what to extract: **Quick (no AI)** needs no Ollama; **With summary** adds a summary and key facts, **Full (AI + pictures)** also describes pictures. The AI choices are off while Ollama is not running. **More options** holds the other settings and the check of this computer (memory, disk, Ollama, models).
+3. Press **Extract**. If there is not enough free memory, a lighter choice that fits is taken and the run page says so; the question is asked only when nothing fits. **Start anyway** is then usually fine: a run that gets short of memory stops after its current step and keeps its files.
+4. **Run page:** one progress bar with the current step in plain words ("Finding tables…") and the time left, and the list of steps below it. Cancel works at any time; while the PDF is being read it may take about 20 s.
+5. **Results:** the PDF on the left; on the right the **Summary** first (what was found, and a list of what is worth a look: a click opens that table and its page), then tabs for Markdown, Tables, Charts, Images, Analysis and Rebuild. Form fields (a payslip's name, employee number and so on) show as a label/value list. **Go to page** outlines a table on the PDF; **Show boxes** draws every table, chart and image. **Export** downloads a zip.
+6. **Rebuild:** each run draws `rebuilt.pdf` from the extracted data alone (text at its place and size, tables on their columns, form fields, pictures) and compares it with the original page by page. The tab shows the score per page (words of the original found in place; watermark words left out), the rebuilt pages, **Show differences** (red: only in the original, blue: only in the rebuilt page) and **Download rebuilt.pdf**. A low score points at a page worth checking.
+7. **How good is it?** (the Quality page): headline numbers, confidence counts and per-page bars, and **Download report** as one HTML file that opens offline.
+8. **History** lists earlier runs; Delete removes a run and its files.
 
-1. **New run:** the setup panel at the top shows whether Ollama and MinerU are found. Upload a PDF, for example `Doc/sample-tables.pdf`.
-2. Pick a preset. **Fast** needs no Ollama; Standard and Full add the LLM features and are disabled while Ollama is not running.
-3. Pick an engine: **Docling** (default), **MinerU** or **Both**. MinerU and Both need MinerU installed; otherwise the page shows the install commands.
-4. Press **Start**. If the memory dialog opens, **Start anyway** is usually fine: the estimate stays cautious until a preset has run 3 times, and a run that runs short of memory stops at the next stage and keeps its files.
-5. **Run page:** follow the stages, the progress bar and the time left. Cancel works at any time; during stage 1 (reading the PDF) it may end with the worker stopped by force after about 20 s.
-6. **Results:** the PDF on the left, with tabs for Markdown, Tables, Charts, Images and Analysis. **Go to page** outlines a table on the PDF; **Show boxes** draws every table, chart and image. **Export** downloads a zip.
-7. **Compare** (Both jobs only): Docling's tables in solid blue and MinerU's in dashed green, with matches, splits and cells that differ.
-8. **Quality:** headline numbers, confidence counts and per-page bars, and **Download report** as one HTML file that opens offline.
-9. **History** lists earlier jobs; Delete removes a job and its files.
+ job and its files.
 
-`sample-tables.pdf` should give 29 tables and no charts, and a Both job matches all 29.
+`sample-tables.pdf` should give 29 tables and no charts.
 
 ### UI tests
 
 ```bash
 uv run pytest tests/                      # backend and pipeline hooks, about 30 min (real extraction runs)
-cd ui/web && npm install && npx playwright install chromium && npx playwright test   # browser tests, about 5 min
+cd ui/web && npm install && npx playwright install chromium && npx playwright test   # browser tests, about 3 min
 ```
 
-The Playwright tests start their own server on port 8766 with a fresh data folder under `e2e/.data/`, so they never touch `ui_data/`. Rebuild the frontend after changing `ui/web/src`: `cd ui/web && npm run build`. Run the heavy tests one at a time: each Docling worker needs about 2 GB of RAM, MinerU about 2 GB more.
+The Playwright tests start their own server on port 8766 with a fresh data folder under `e2e/.data/`, so they never touch `ui_data/`. Rebuild the frontend after changing `ui/web/src`: `cd ui/web && npm run build`. Run the heavy tests one at a time: each Docling worker needs about 2 GB of RAM.
 
 ## Output
 
@@ -138,7 +124,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | File | Content |
 |---|---|
 | `document.md` | the whole document as Markdown, tables and chart data in place |
-| `document.json` | everything: file facts, analysis, tables, images, charts, watermarks, headers / footers, quality report, links, form fields |
+| `document.json` | everything: file facts, analysis, tables, images, charts, watermarks, headers / footers, quality report, links, form fields, every text item's box and font size |
 | `analysis.json` | the LLM analysis on its own |
 | `table_chunks.jsonl` | one RAG chunk per table and per chart (long tables split by rows, header repeated): caption, page, markdown, notes |
 | `tables/` | `table_N.csv` + `table_N.json` |
@@ -146,6 +132,8 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `images/` | `image_N.png` |
 | `attachments/` | files embedded in the PDF |
 | `scans_cleaned.pdf` | only for scanned PDFs: cleaned pages with a searchable text layer |
+| `rebuilt.pdf` | the document drawn again from the extracted data only |
+| `rebuild.json`, `rebuild/` | the page-by-page comparison of `rebuilt.pdf` with the original: scores, missing / moved / extra words, and `page_N.png` difference pictures |
 
 `output/` is created by each run and is not part of the repository.
 
@@ -162,13 +150,14 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
 | `pdf_extract/watermarks.py` | text watermarks |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
-| `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract |
+| `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract; `form.py` reads form-style tables (payslips) section by section |
 | `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |
 | `pdf_extract/charts.py` | charts read from vector drawings, vision chart JSON as a table |
 | `pdf_extract/signatures.py` | signatures found by their surroundings |
 | `pdf_extract/markdown.py` | document.md |
 | `pdf_extract/analysis.py` | summary and key facts with the text model |
 | `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
+| `pdf_extract/rebuild.py` | `rebuilt.pdf` from the extracted data, and its page-by-page comparison with the original |
 | `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |
 
 ## Architecture
@@ -190,7 +179,7 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, and a generated page of bar / stacked / horizontal / pie charts. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 

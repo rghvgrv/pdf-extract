@@ -1,40 +1,39 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, clock, Diagnostics, ENGINE_NAME, Job, Limits, MemoryState, MINERU_STAGES, STAGES, TERMINAL, title } from "../api";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { api, clock, Diagnostics, Job, Limits, MemoryState, presetName, STEPS, TERMINAL } from "../api";
 import { Dialog, useInterval } from "../components";
 
 interface Ev { id: number; type: string; ts: number; step?: number; title?: string; seconds?: number;
   result?: string; done?: number; total?: number; unit?: string; message?: string; state?: string;
-  available_gb?: number; job?: Job; engine?: string }
+  available_gb?: number; job?: Job }
 
 type StageState = "waiting" | "running" | "stopping" | "done" | "skipped" | "failed" | "cancelled";
 interface Stage { step: number; name: string; state: StageState; text: string }
 
-const UNIT: Record<string, string> = { pages: "page", tables: "table", pictures: "picture", "LLM calls": "LLM call" };
+const UNIT: Record<string, string> = { pages: "page", tables: "table", pictures: "picture", "LLM calls": "AI answer" };
+const STATUS: Record<string, string> = { queued: "Waiting", running: "Running", cancelling: "Stopping", done: "Done",
+  failed: "Failed", cancelled: "Cancelled" };
 
-function stagesOf(events: Ev[], job: Job | null, engine: string): Stage[] {
-  const names = engine === "mineru" ? MINERU_STAGES.slice(0, job?.engine === "both" ? 4 : 3) : STAGES;
-  const st: Stage[] = names.map((name, i) => ({ step: i + 1, name, state: "waiting", text: "waiting" }));
+function stagesOf(events: Ev[], job: Job | null): Stage[] {
+  const st: Stage[] = STEPS.map(([name], i) => ({ step: i + 1, name, state: "waiting", text: "" }));
   for (const e of events) {
-    if ((e.engine ?? "docling") !== engine) continue;
     const s = e.step ? st[e.step - 1] : undefined;
     if (!s) continue;
     if (e.type === "step_start") {
       s.state = "running";
-      s.text = "running";
-      if (e.title) s.name = e.title.replace(/^\d+\/\d+\s*/, "");
+      s.text = "";
     } else if (e.type === "step_end") {
       s.state = "done";
-      const result = (e.result || "").split("; ")[0];
-      s.text = `${(e.seconds ?? 0).toFixed(1)} s${result ? ` · ${result.length > 80 ? result.slice(0, 80) + "…" : result}` : ""}`;
+      s.name = STEPS[e.step! - 1][1];
+      s.text = clock(e.seconds ?? 0);
     } else if (e.type === "progress" && s.state === "running" && e.total) {
-      s.text = `running · ${UNIT[e.unit || ""] || e.unit} ${e.done} of ${e.total}`;
+      s.text = `${UNIT[e.unit || ""] || e.unit} ${e.done} of ${e.total}`;
     }
   }
-  if (job && engine === "docling" && !job.settings.llm) Object.assign(st[5], { state: "skipped", text: "skipped · LLM off" });
+  if (job && !job.settings.llm) Object.assign(st[5], { state: "skipped", name: "Summary", text: "not asked for" });
   const running = st.find((s) => s.state === "running");
   if (running && job) {
-    if (job.status === "cancelling") Object.assign(running, { state: "stopping", text: "stopping" });
+    if (job.status === "cancelling") Object.assign(running, { state: "stopping", text: "stopping…" });
     if (job.status === "cancelled") Object.assign(running, { state: "cancelled", text: "cancelled" });
     if (job.status === "failed") Object.assign(running, { state: "failed", text: job.error || "failed" });
   }
@@ -50,18 +49,19 @@ function stopReason(job: Job, limits: Limits | null) {
   if (job.status === "cancelled") {
     if (job.cancel_forced) {
       return `Stopped by force after ${Math.round(since(job.cancel_requested_at, job.finished_at))} s ` +
-        `(the running step did not reach a stopping point within ${limits?.cancel_grace_s ?? 20} s).`;
+        `(the step that was running could not stop on its own within ${limits?.cancel_grace_s ?? 20} s).`;
     }
-    return job.error ? `Cancelled by you. The worker also reported: ${job.error}` : "Cancelled by you.";
+    return job.error ? `Cancelled by you. Also reported: ${job.error}` : "Cancelled by you.";
   }
-  if (job.stop_reason === "low_memory") return "Stopped for low memory, at the start of the next stage.";
-  if (job.stop_reason === "worker_crash") return `The worker stopped unexpectedly. ${job.error || ""}`;
+  if (job.stop_reason === "low_memory") return "Stopped because memory ran low. What was done so far is kept.";
+  if (job.stop_reason === "worker_crash") return `The extraction stopped unexpectedly. ${job.error || ""}`;
   return job.error || "The run failed.";
 }
 
 export default function Run() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const notice = (useLocation().state as { notice?: string } | null)?.notice;
   const [job, setJob] = useState<Job | null>(null);
   const [events, setEvents] = useState<Ev[]>([]);
   const [memory, setMemory] = useState<MemoryState | null>(null);
@@ -109,19 +109,17 @@ export default function Run() {
     if (job && TERMINAL.includes(job.status)) api.diagnostics(id).then(setDiag).catch(() => undefined);
   }, [job?.status, id]);
 
-  const groups = useMemo(() => (job ? (job.engine === "both" ? ["docling", "mineru"] : [job.engine]) : [])
-    .map((engine) => ({ engine, stages: stagesOf(events, job, engine) })), [events, job]);
-  const part = [...events].reverse().find((e) => e.type === "step_start")?.engine ?? (job?.engine === "mineru" ? "mineru" : "docling");
+  const stages = useMemo(() => stagesOf(events, job), [events, job]);
   const issues = events.filter((e) => e.type === "warning" || e.type === "error");
 
-  if (error) return <p className="error">{error}</p>;
-  if (!job) return <p className="muted">Loading…</p>;
+  if (error) return <div className="page"><p className="error">Could not load this run: {error}</p>
+    <p><Link to="/jobs">Back to History</Link></p></div>;
+  if (!job) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const cancelling = job.status === "cancelling" || (sent && !TERMINAL.includes(job.status));
   const pct = Math.round((job.status === "done" ? 1 : job.progress ?? 0) * 100);
-  const total = part === "mineru" ? (job.engine === "both" ? 4 : 3) : 7;
-  const step = job.current_step ?? (job.status === "done" ? total : 0);
-  const inParse = job.status === "running" && part === "docling" && (job.current_step ?? 1) === 1;
+  const now = stages.find((s) => s.state === "running" || s.state === "stopping");
+  const inParse = job.status === "running" && (job.current_step ?? 1) === 1;
   const retry = async (preset?: string) => navigate(`/jobs/${(await api.retry(id, preset)).id}`);
 
   return (
@@ -129,13 +127,11 @@ export default function Run() {
       <header className="run-head">
         <div>
           <h1>{job.filename}</h1>
-          <p className="muted">{job.pages ?? "?"} pages · {ENGINE_NAME[job.engine] ?? job.engine}
-            {job.engine !== "docling" && ` (MinerU ${job.settings.mineru_tier ?? "basic"})`}
-            {job.engine !== "mineru" && ` · ${title(job.preset)}`}
+          <p className="muted">{job.pages ?? "?"} pages · {presetName(job.preset)}
             {job.forced ? " · started anyway" : ""}</p>
         </div>
         <div className="status-line">
-          <span className={`status ${job.status}`} data-testid="job-status">{title(job.status)}</span>
+          <span className={`status ${job.status}`} data-testid="job-status">{STATUS[job.status] ?? job.status}</span>
           {(job.status === "queued" || job.status === "running" || job.status === "cancelling") && (
             <button type="button" disabled={cancelling} onClick={() => setAsking(true)}>
               {cancelling ? "Cancelling…" : "Cancel"}</button>
@@ -146,20 +142,19 @@ export default function Run() {
       {memory && memory.state !== "normal" && (
         <div className={`banner ${memory.state}`} role="status">
           {memory.state === "low"
-            ? `Low memory: ${memory.available_gb} GB available. New jobs wait until memory recovers.`
-            : "Critical memory: the current job will stop at the next stage."}
+            ? `Low memory: ${memory.available_gb} GB free. New runs wait until there is more.`
+            : "Very low memory: this run stops after the current step and keeps what it has."}
         </div>
       )}
       {job.status === "queued" && job.waiting_reason && (
         <div className="banner low" role="status">
-          Waiting for memory: {job.waiting_reason}.{" "}
+          Waiting for free memory: {job.waiting_reason}.{" "}
           <button type="button" onClick={() => api.startAnyway(id).then(setJob)}>Start anyway</button>{" "}
           <button type="button" onClick={() => setAsking(true)}>Cancel</button>
         </div>
       )}
       {job.worker_not_responding && (
-        <p className="notice">Worker busy, no response for {job.worker_silent_s ?? "?"} s. This can be normal during long
-          stages.</p>
+        <p className="notice">No news for {job.worker_silent_s ?? "?"} s. Long PDFs can take a while on one step.</p>
       )}
 
       <div className="progress-wrap">
@@ -167,58 +162,44 @@ export default function Run() {
           <div className={`bar ${job.status}`} style={{ width: `${pct}%` }} />
         </div>
         <p aria-live="polite" data-testid="progress-label">
-          {job.status === "queued" ? "Queued"
-            : `${job.engine === "both" ? `${ENGINE_NAME[part]} · ` : ""}Stage ${step} of ${total} · ${pct} %`}
+          {job.status === "queued" ? "Waiting to start"
+            : job.status === "done" ? "Finished · 100 %"
+            : `${now ? STEPS[now.step - 1][0] : "Starting…"} ${pct} %`}
           {job.started_at && ` · ${clock(since(job.started_at, active ? null : job.finished_at))} elapsed`}
           {active && job.eta_seconds != null && ` · about ${clock(job.eta_seconds)} left`}
         </p>
       </div>
 
-      {groups.map((g) => (
-        <section key={g.engine} aria-label={`${ENGINE_NAME[g.engine]} stages`}>
-          {groups.length > 1 && <h2 className="group-title">{ENGINE_NAME[g.engine]}</h2>}
-          <ol className="stages">
-            {g.stages.map((s) => (
-              <li key={s.step} className={`stage ${s.state}`}
-                data-testid={g.engine === "docling" ? `stage-${s.step}` : `mineru-stage-${s.step}`}>
-                <span className="dot" aria-hidden />
-                <span className="stage-name">{s.step}. {s.name}</span>
-                <span className="stage-text" title={s.text}>{s.text}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      ))}
+      {notice && <p className="notice">{notice}</p>}
+      <section aria-label="Steps">
+        <ol className="stages">
+          {stages.map((s) => (
+            <li key={s.step} className={`stage ${s.state}`} data-testid={`stage-${s.step}`}>
+              <span className="dot" aria-hidden />
+              <span className="stage-name">{s.name}</span>
+              <span className="stage-text" title={s.text}>{s.text}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       {job.status === "done" && job.cancel_requested_at && (
-        <p className="notice">The job finished before it could be cancelled.</p>
+        <p className="notice">The run finished before it could be cancelled.</p>
       )}
       {job.status === "done" && job.summary && (
         <section className="summary" aria-label="Result">
-          {job.engine === "both" && <h2 className="group-title">Docling</h2>}
-          {job.engine !== "mineru" && <div className="tiles">
+          <div className="tiles">
             <Tile label="tables" value={job.summary.tables} testid="tiles-tables" />
             <Tile label="charts" value={job.summary.charts} />
             <Tile label="images" value={job.summary.images} />
             <Tile label="text kept" value={job.summary.textRetention == null ? "-" : `${job.summary.textRetention} %`} />
-            <Tile label="to check" value={job.summary.toCheck} />
+            <Tile label="to look at" value={job.summary.toCheck} />
             <Tile label="warnings" value={job.summary.issues} />
             <Tile label="time" value={clock(job.summary.timeSeconds)} />
-          </div>}
-          {job.mineru_summary && <>
-            <h2 className="group-title">MinerU {job.mineru_summary.mineruVersion} · {job.mineru_summary.tier}</h2>
-            <div className="tiles">
-              <Tile label="tables" value={job.mineru_summary.tables} testid="mineru-tiles-tables" />
-              <Tile label="images" value={job.mineru_summary.images} />
-              <Tile label="text kept" value={job.mineru_summary.textRetention == null ? "-" : `${job.mineru_summary.textRetention} %`} />
-              <Tile label="pages to check" value={job.mineru_summary.toCheck} />
-              <Tile label="time" value={clock(job.mineru_summary.timeSeconds)} />
-            </div>
-          </>}
+          </div>
           <div className="actions">
             <Link className="button primary" to={`/jobs/${id}/results`}>Open results</Link>
-            <Link className="button" to={`/jobs/${id}/quality`}>Quality</Link>
-            {job.engine === "both" && <Link className="button" to={`/jobs/${id}/compare`}>Compare tables</Link>}
+            <Link className="button" to={`/jobs/${id}/quality`}>How good is it?</Link>
             <a className="button" href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
           </div>
         </section>
@@ -229,7 +210,7 @@ export default function Run() {
           <div className="actions">
             {job.partial && <Link className="button" to={`/jobs/${id}/results`}>Open partial results</Link>}
             <button type="button" onClick={() => retry()}>Retry</button>
-            {job.preset !== "fast" && <button type="button" onClick={() => retry("fast")}>Retry with Fast</button>}
+            {job.preset !== "fast" && <button type="button" onClick={() => retry("fast")}>Retry with {presetName("fast")}</button>}
           </div>
         </section>
       )}
@@ -238,19 +219,19 @@ export default function Run() {
         <summary>Warnings ({issues.length})</summary>
         {issues.length ? (
           <ul className="issues">{issues.map((e) => (
-            <li key={e.id} className={e.type}>{e.step ? `stage ${e.step}: ` : ""}{e.message}</li>))}</ul>
+            <li key={e.id} className={e.type}>{e.step ? `${STEPS[e.step - 1]?.[1] ?? ""}: ` : ""}{e.message}</li>))}</ul>
         ) : <p className="muted">None.</p>}
       </details>
 
       <details className="panel" onToggle={(e) => (e.target as HTMLDetailsElement).open &&
         api.diagnostics(id).then(setDiag).catch(() => undefined)}>
-        <summary>Diagnostics</summary>
-        {diag ? <DiagView d={diag} /> : <p className="muted">Recorded at stage boundaries.</p>}
+        <summary>Technical details</summary>
+        {diag ? <DiagView d={diag} /> : <p className="muted">Memory and timings, recorded after each step.</p>}
       </details>
 
       {queue.length > 0 && (
         <section className="panel" aria-label="Queue">
-          <h2>Queued next</h2>
+          <h2>Waiting next</h2>
           <ul className="queue">{queue.map((q) => (
             <li key={q.id}><Link to={`/jobs/${q.id}`}>{q.filename}</Link> <span className="muted">{q.status}
               {q.waiting_reason ? ` · ${q.waiting_reason}` : ""}</span>
@@ -268,11 +249,11 @@ export default function Run() {
           }}>Cancel extraction</button>
           <button type="button" onClick={() => setAsking(false)}>Keep running</button>
         </>}>
-          <p>Files from finished stages are kept.</p>
+          <p>Files from finished steps are kept.</p>
           {inParse && (
-            <p className="warn">Stage 1 (reading the PDF) cannot be interrupted. If it does not finish within about{" "}
-              {limits?.cancel_grace_s ?? 20} s, the worker is stopped by force; the next run then loads its models
-              again, which takes a little longer.</p>
+            <p className="warn">Reading the PDF cannot be interrupted. If it does not finish within about{" "}
+              {limits?.cancel_grace_s ?? 20} s, it is stopped by force; the next run then takes a little longer to
+              start.</p>
           )}
         </Dialog>
       )}
@@ -298,9 +279,9 @@ function DiagView({ d }: { d: Diagnostics }) {
           : "kept for the next job"}</p>}
       {d.stages && d.stages.length > 0 && (
         <table className="grid">
-          <thead><tr><th>Stage</th><th>Seconds</th><th>Available before → after</th><th>Worker before → after</th></tr></thead>
+          <thead><tr><th>Step</th><th>Seconds</th><th>Available before → after</th><th>Worker before → after</th></tr></thead>
           <tbody>{d.stages.map((s) => (
-            <tr key={s.step}><td>{s.step}</td><td>{s.seconds ?? "-"}</td>
+            <tr key={s.step}><td>{STEPS[Number(s.step) - 1]?.[1] ?? s.step}</td><td>{s.seconds ?? "-"}</td>
               <td>{f(s.available_before)} → {f(s.available_after)}</td>
               <td>{f(s.worker_rss_before)} → {f(s.worker_rss_after)}</td></tr>))}</tbody>
         </table>

@@ -1,9 +1,7 @@
-"""JobManager (5.2, 5.7, 5.8, 8.3, 8.5): the queue, job states, one Docling worker process, the
-short-lived MinerU process, memory gate and monitoring, cancellation and recycling. One loop thread
-does the work; API calls share its lock."""
+"""JobManager (5.2, 5.7, 5.8): the queue, job states, one Docling worker process, memory gate and
+monitoring, cancellation and recycling. One loop thread does the work; API calls share its lock."""
 import json
 import multiprocessing as mp
-import re
 import shutil
 import threading
 import time
@@ -16,10 +14,7 @@ import psutil
 from ui import config
 from ui.server import memory
 from ui.server.estimate import Estimate
-from ui.engines.mineru_worker import mineru_main
 from ui.server.worker import worker_main
-
-MINERU_STEP_WEIGHTS = {1: 0.85, 2: 0.05, 3: 0.05, 4: 0.05}
 
 TERMINAL = {"done", "failed", "cancelled"}
 
@@ -79,7 +74,7 @@ class JobManager:
         self.cancel_target = self.ctx.Array("c", 32)
         self.low_memory = self.ctx.Event()
         self.queue, self.events, self.extra = deque(), {}, {}
-        self.worker = self.active = self.mineru = None
+        self.worker = self.active = None
         self.mem = memory.MemoryStates()
         self.last_sample = self.next_gate = 0.0
         self.idle_since = time.time()
@@ -110,7 +105,6 @@ class JobManager:
             if self.worker:
                 kill_tree(self.worker["proc"].pid)
                 self.worker = None
-            self._stop_mineru()
 
     # ------------------------------------------------------------ events and states
 
@@ -135,8 +129,8 @@ class JobManager:
     def view(self, job):
         if job and self.active and self.active["id"] == job["id"]:
             stale = self.active.get("stale", False)
-            src = self._source()
-            silent = round(time.time() - src["heartbeat"]) if stale and src else None
+            w = self.worker
+            silent = round(time.time() - w["heartbeat"]) if stale and w else None
             job = {**job, "worker_not_responding": stale, "worker_silent_s": silent}
         return job
 
@@ -192,10 +186,9 @@ class JobManager:
         shutil.rmtree(self.dirs["uploads"] / job["id"], ignore_errors=True)
         for f in (self.dirs["events"] / f"{job['id']}.jsonl", self.dirs["diagnostics"] / f"{job['id']}.json"):
             f.unlink(missing_ok=True)
-        for d in (job["output_dir"], job["mineru_output_dir"]):
-            run = self.run_root(d)
-            if run is not None:
-                shutil.rmtree(run, ignore_errors=True)
+        run = self.run_root(job["output_dir"])
+        if run is not None:
+            shutil.rmtree(run, ignore_errors=True)
         self.events.pop(job["id"], None)
 
     def run_root(self, folder):
@@ -211,10 +204,6 @@ class JobManager:
 
     # ------------------------------------------------------------ worker processes
 
-    def _source(self):
-        """The process running the active part: the MinerU process while it exists, else the worker."""
-        return self.mineru or self.worker
-
     def _start_worker(self, language):
         jobs_in, out = self.ctx.Queue(), self.ctx.Queue()
         proc = self.ctx.Process(target=worker_main, name="pdf-worker",
@@ -223,7 +212,7 @@ class JobManager:
         proc.start()
         self.worker = {"proc": proc, "pid": proc.pid, "in": jobs_in, "out": out, "language": language,
                        "served": 0, "baseline_rss": None, "start_rss": None, "last_rss": None,
-                       "heartbeat": time.time(), "started": time.time(), "part": "docling"}
+                       "heartbeat": time.time(), "started": time.time()}
 
     def _stop_worker(self, graceful=True):
         w, self.worker = self.worker, None
@@ -238,33 +227,6 @@ class JobManager:
         if w["proc"].is_alive():
             kill_tree(w["proc"].pid)
         w["proc"].join(1)
-
-    def _start_mineru(self, a, job, docling_dir):
-        """The MinerU part of a job, in its own short-lived process (8.3)."""
-        upload = next((self.dirs["uploads"] / job["id"]).glob("*.pdf"))
-        base = re.sub(r"[^\w.-]+", "_", f"{upload.parent.name}_{upload.stem}").strip("_")
-        out_dir = Path(a["run_dir"]) / f"{base}_mineru"
-        spec = {"id": job["id"], "pdf": str(upload), "run_dir": a["run_dir"], "out_dir": str(out_dir),
-                "tier": job["settings"].get("mineru_tier") or config.MINERU_DEFAULT_TIER,
-                "docling_dir": docling_dir, **a.get("test", {})}
-        out = self.ctx.Queue()
-        proc = self.ctx.Process(target=mineru_main, name="mineru-part",
-                                args=(spec, out, self.cancel_target, self.low_memory, config.HEARTBEAT_INTERVAL_S,
-                                      [str(config.MINERU_BIN)], config.MINERU_TIMEOUT_MIN * 60))
-        proc.start()
-        self.mineru = {"proc": proc, "pid": proc.pid, "out": out, "heartbeat": time.time(), "part": "mineru"}
-        a.update(part="mineru", pid=proc.pid, stale=False, m_done=set(), m_total=4 if docling_dir else 3)
-        a["diag"].worker_info["mineru_pid"] = proc.pid
-        self.transition(job["id"], mineru_output_dir=str(out_dir))
-
-    def _stop_mineru(self):
-        m, self.mineru = self.mineru, None
-        if m is None:
-            return
-        m["proc"].join(2)
-        if m["proc"].is_alive():
-            kill_tree(m["proc"].pid)
-        m["proc"].join(1)
 
     def _reuse(self, job_status, next_language):
         w = self.worker
@@ -288,20 +250,20 @@ class JobManager:
         while not self.stopping:
             try:
                 msgs = []
-                src = self._source()
-                if src is not None:
+                w = self.worker
+                if w is not None:
                     try:
-                        msgs.append(src["out"].get(timeout=0.2))
+                        msgs.append(w["out"].get(timeout=0.2))
                         while True:
-                            msgs.append(src["out"].get_nowait())
+                            msgs.append(w["out"].get_nowait())
                     except Exception:
                         pass
                 else:
                     time.sleep(0.2)
                 with self.lock:
-                    if src is not None and src is self._source():
+                    if w is not None and w is self.worker:
                         for m in msgs:
-                            self._handle(m, src)
+                            self._handle(m)
                     self._check_worker()
                     self._check_cancel()
                     self._sample()
@@ -310,47 +272,32 @@ class JobManager:
             except Exception as ex:                 # the loop must survive any one bad message
                 print(f"job manager: {type(ex).__name__}: {ex}", flush=True)
 
-    def _handle(self, m, src):
-        a = self.active
+    def _handle(self, m):
+        a, w = self.active, self.worker
         kind = m.get("type")
         if kind == "heartbeat":
-            src["heartbeat"] = m["ts"]
-            if a and a.get("part") == src["part"]:
+            w["heartbeat"] = m["ts"]
+            if a:
                 a["stale"] = False
             return
         if kind == "worker_ready":
-            src["start_rss"] = m["rss"]
+            w["start_rss"] = m["rss"]
             return
-        if a is None or m.get("job_id") != a["id"] or a.get("part") != src["part"]:
-            return                                   # a late message for a job or part no longer active
-        if kind == "mineru_started":
-            a["diag"].worker_info["mineru_cli_pid"] = m["pid"]
-        elif kind == "event":
+        if a is None or m.get("job_id") != a["id"]:
+            return                                   # a late message for a job no longer active
+        if kind == "event":
             self._event(a, m["event"])
         elif kind in ("job_done", "job_failed", "job_stopped"):
-            (self._finish_mineru if src["part"] == "mineru" else self._finish)(a, m)
-
-    def _mineru_progress(self, a, e):
-        if e["type"] == "step_end":
-            a["m_done"].add(e["step"])
-        steps = range(1, a["m_total"] + 1)
-        p = sum(MINERU_STEP_WEIGHTS[s] for s in a["m_done"]) / sum(MINERU_STEP_WEIGHTS[s] for s in steps)
-        return round(0.5 + 0.5 * p, 4) if a["engine"] == "both" else round(p, 4)
+            self._finish(a, m)
 
     def _event(self, a, e):
-        engine = e.get("engine", "docling")
         if e["type"] in ("step_start", "step_end"):
-            a["diag"].sample(self._source()["pid"])
-            a["diag"].stage(e, engine)
+            a["diag"].sample(self.worker["pid"])
+            a["diag"].stage(e)
         self.emit(a["id"], e)
         if e["type"] in ("step_start", "step_end", "progress"):
-            if engine == "mineru":
-                fields = {"progress": self._mineru_progress(a, e), "eta_seconds": None}
-            else:
-                a["estimate"].event(e)
-                both = a["engine"] == "both"
-                fields = {"progress": round(a["estimate"].progress() * (0.5 if both else 1), 4),
-                          "eta_seconds": None if both else a["estimate"].eta_seconds()}
+            a["estimate"].event(e)
+            fields = {"progress": round(a["estimate"].progress(), 4), "eta_seconds": a["estimate"].eta_seconds()}
             if e["type"] == "step_start":
                 fields["current_step"] = e["step"]
             self.transition(a["id"], **fields)
@@ -374,7 +321,7 @@ class JobManager:
                                    "message": f"could not unload {name} from Ollama: {ex}"})
 
     def _outcome(self, job, m):
-        """Final status and fields from a part's last message."""
+        """Final status and fields from the worker's last message."""
         cancelling = job["status"] == "cancelling"
         kind = m["type"]
         fields = {"finished_at": now_iso(), "waiting_reason": None}
@@ -399,14 +346,13 @@ class JobManager:
         self.transition(a["id"], status=status, **fields)
 
     def _finish(self, a, m):
-        """The Docling part ended. A Both job goes on to its MinerU part when it is done."""
+        """The job ended."""
         job = self.store.get(a["id"])
         w = self.worker
         w["served"], w["last_rss"] = m["jobs_served"], m["rss"]
         if w["baseline_rss"] is None:
             w["baseline_rss"] = m["rss"]
         status, fields = self._outcome(job, m)
-        go_on = status == "done" and job["engine"] == "both"
         if status == "done":
             fields.update(summary=m["summary"], output_dir=m["summary"]["output"], progress=1.0, eta_seconds=0)
         if models_used(job["settings"]):
@@ -418,23 +364,6 @@ class JobManager:
                                      rss_gb_start=round((w["start_rss"] or 0) / memory.GB, 3))
         if not reuse:
             self._stop_worker()
-        if go_on:
-            self.transition(job["id"], summary=m["summary"], output_dir=m["summary"]["output"],
-                            progress=0.5, eta_seconds=None)
-            self._start_mineru(a, job, m["summary"]["output"])
-            return
-        self._end(a, status, fields)
-
-    def _finish_mineru(self, a, m):
-        job = self.store.get(a["id"])
-        self._stop_mineru()
-        status, fields = self._outcome(job, m)
-        if status == "done":
-            fields.update(mineru_summary=m["summary"], mineru_output_dir=m["summary"]["output"],
-                          progress=1.0, eta_seconds=0)
-            if job["engine"] == "mineru":
-                fields["summary"] = m["summary"]
-        a["diag"].worker_info.update(mineru_rss_gb_after=round(m["rss"] / memory.GB, 3))
         self._end(a, status, fields)
 
     def _crash_or_kill(self, status, **fields):
@@ -445,49 +374,39 @@ class JobManager:
         fields["diagnostics"] = self._write_diag(a)
         self.transition(a["id"], status=status, partial=has_files(a["run_dir"]), finished_at=now_iso(), **fields)
 
-    def _lost(self, part, code):
-        """The process running the active part exited without its last message."""
+    def _lost(self, code):
+        """The worker exited without its last message."""
         job = self.store.get(self.active["id"])
         if job["status"] == "cancelling":
             self._crash_or_kill("cancelled", stop_reason="cancel")
         else:
-            name = "MinerU process" if part == "mineru" else "worker"
             self._crash_or_kill("failed", stop_reason="worker_crash",
-                                error=f"{name} stopped unexpectedly (exit code {code})")
+                                error=f"worker stopped unexpectedly (exit code {code})")
 
     def _check_worker(self):
-        src, a = self._source(), self.active
-        if src and a and src["proc"].is_alive() and time.time() - src["heartbeat"] > config.HEARTBEAT_STALE_S:
+        w, a = self.worker, self.active
+        if w and a and w["proc"].is_alive() and time.time() - w["heartbeat"] > config.HEARTBEAT_STALE_S:
             if not a.get("stale"):
                 a["stale"] = True
                 a["diag"].worker_info["not_responding_at"] = now_iso()
                 self.transition(a["id"])
-        for part in ("mineru", "docling"):
-            p = self.mineru if part == "mineru" else self.worker
-            if p is None or p["proc"].is_alive():
-                continue
-            try:                                    # messages sent just before it exited
-                while True:
-                    self._handle(p["out"].get_nowait(), p)
-            except Exception:
-                pass
-            if (self.mineru if part == "mineru" else self.worker) is not p:
-                continue                            # its last message already ended the part
-            code = p["proc"].exitcode
-            if part == "mineru":
-                self.mineru = None
-            else:
-                self.worker = None
-            if self.active and self.active.get("part") == part:
-                self._lost(part, code)
+        if w is None or w["proc"].is_alive():
+            return
+        try:                                        # messages sent just before it exited
+            while True:
+                self._handle(w["out"].get_nowait())
+        except Exception:
+            pass
+        if self.worker is not w:
+            return                                  # its last message already ended the job
+        self.worker = None
+        if self.active:
+            self._lost(w["proc"].exitcode)
 
     def _check_cancel(self):
         a = self.active
         if a and a.get("cancel_at") and time.time() - a["cancel_at"] > config.CANCEL_GRACE_S:
-            if a.get("part") == "mineru":
-                self._stop_mineru()
-            else:
-                self._stop_worker(graceful=False)
+            self._stop_worker(graceful=False)
             self._crash_or_kill("cancelled", stop_reason="cancel", cancel_forced=True)
 
     def _sample(self):
@@ -496,8 +415,8 @@ class JobManager:
             return
         self.last_sample = now
         a = self.active
-        src = self._source()
-        avail = a["diag"].sample(src["pid"] if src else None)["available"] if a else memory.available_gb()
+        w = self.worker
+        avail = a["diag"].sample(w["pid"] if w else None)["available"] if a else memory.available_gb()
         new = self.mem.update(avail, job_running=a is not None, now=now)
         if new is None:
             return
@@ -512,10 +431,8 @@ class JobManager:
             self.emit(job_id, event)
 
     def estimate_for(self, job):
-        est = memory.estimate_gb(job["settings"], job["scanned_pages"] or 0, job["engine"],
-                                 job["settings"].get("mineru_tier"))
-        peaks = [p for j in reversed(self.store.all("WHERE status = 'done' AND engine = ? AND preset = ?",
-                                                    (job["engine"], job["preset"])))
+        est = memory.estimate_gb(job["settings"], job["scanned_pages"] or 0)
+        peaks = [p for j in reversed(self.store.all("WHERE status = 'done' AND preset = ?", (job["preset"],)))
                  if (p := memory.job_peak(j["diagnostics"])) is not None]
         return memory.calibrated(est, peaks)
 
@@ -547,29 +464,20 @@ class JobManager:
                     self.transition(job["id"], waiting_reason=reason)
                 return
         self.queue.popleft()
-        engine = job["engine"]
-        docling = engine != "mineru"
-        if docling:
-            language = job["settings"].get("language")
-            if self.worker and self.worker["language"] != language:
-                self._stop_worker()
-            if self.worker is None:
-                self._start_worker(language)
+        language = job["settings"].get("language")
+        if self.worker and self.worker["language"] != language:
+            self._stop_worker()
+        if self.worker is None:
+            self._start_worker(language)
         run_dir = self.output_root / f"ui_{datetime.now():%Y-%m-%d_%H-%M-%S}_{job['id'][:8]}"
         diag = memory.JobDiagnostics(est, below_estimate=avail < est)
         self.cancel_target.value = b""
-        self.active = {"id": job["id"], "run_dir": str(run_dir), "pid": self.worker["pid"] if docling else None,
-                       "diag": diag, "engine": engine, "part": "docling" if docling else "mineru",
-                       "test": self.extra.pop(job["id"], {}),
+        self.active = {"id": job["id"], "run_dir": str(run_dir), "pid": self.worker["pid"],
+                       "diag": diag, "test": self.extra.pop(job["id"], {}),
                        "estimate": Estimate(job["settings"], job["pages"] or 1, self._history(job))}
-        diag.sample(self.worker["pid"] if docling else None)
-        self.transition(job["id"], status="running", started_at=now_iso(),
-                        output_dir=str(run_dir) if docling else None,
+        diag.sample(self.worker["pid"])
+        self.transition(job["id"], status="running", started_at=now_iso(), output_dir=str(run_dir),
                         waiting_reason=None, progress=0.0, current_step=None)
-        if not docling:
-            run_dir.mkdir(parents=True, exist_ok=True)
-            self._start_mineru(self.active, job, None)
-            return
         upload = next((self.dirs["uploads"] / job["id"]).glob("*.pdf"))
         self.worker["in"].put({"id": job["id"], "pdf": str(upload), "run_dir": str(run_dir),
                                "settings": job["settings"], **self.active["test"]})

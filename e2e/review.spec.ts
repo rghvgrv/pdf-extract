@@ -17,7 +17,7 @@ test.beforeAll(async ({ request }) => {
   await request.post("/api/test/memory", { data: { available_gb: 16, sustain_s: 20 } });
   const r = await request.post("/api/jobs", { multipart: {
     files: { name: "sample-tables.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(SAMPLE) },
-    settings: JSON.stringify({ engine: "docling", preset: "fast", overrides: {}, force: false }),
+    settings: JSON.stringify({ preset: "fast", overrides: {}, force: false }),
   } });
   expect(r.ok()).toBeTruthy();
   job = (await r.json())[0].id;
@@ -79,6 +79,37 @@ test("Merged cells are shown as approximate, never exact", async ({ page }) => {
   await expect(page.locator("td.span-approx").first()).toHaveAttribute("title", /approximate/);
 });
 
+test("Summary first: counts, and the to-check list opens the table and its page", async ({ page }) => {
+  await page.goto(`/jobs/${job}/results`);
+  await expect(page.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  const line = page.getByTestId("summary-line");
+  await expect(line).toContainText(`${doc.tables.length} tables`);
+  await expect(line).toContainText(`${doc.charts.length} charts`);
+  expect(doc.quality.toCheck).toEqual([]);                 // sample-tables: nothing to check
+  await expect(page.getByText("Nothing needs a look.")).toBeVisible();
+
+  // the same run with one table to check, and table 1 read as a form's fields
+  const t = doc.tables[4];
+  await page.route(`**/api/jobs/${job}/document`, (route) => route.fulfill({ json: {
+    ...doc, quality: { ...doc.quality, toCheck: [{ what: `table ${t.tableNumber} (page ${t.pages})`, why: "a test" }] },
+    tables: doc.tables.map((x: any, i: number) => (i === 0 ? { ...x, layout: "key-value" } : x)),
+  } }));
+  await page.route(`**/api/jobs/${job}/files/${doc.tables[0].json}`, (route) => route.fulfill({ json: {
+    columns: ["Field", "Value"], data: [{ Field: "Name", Value: "Jane Q Sample" }, { Field: "Grade", Value: "B2" }],
+  } }));
+  await page.reload();
+  await expect(page.getByTestId("summary-line")).toContainText("1 needs a look");
+  await page.getByTestId("summary-to-check").getByRole("button", { name: `table ${t.tableNumber}` }).click();
+  await expect(page.getByRole("tab", { name: /Tables/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(`#card-table-${t.tableNumber}`)).toBeInViewport();
+  await expect(page.locator(`[data-testid=flash-box][data-key="table-${t.tableNumber}-0"]`)).toBeVisible();
+  const real = doc.tables.filter((x: any) => x.layout === "key-value").length;      // sample-tables has its own
+  await expect(page.getByTestId("field-list")).toHaveCount(real + 1);
+  const fields = page.locator(`#card-table-${doc.tables[0].tableNumber}`).getByTestId("field-list");
+  await expect(fields.locator("dt")).toHaveText(["Name", "Grade"]);
+  await expect(fields.locator("dd")).toHaveText(["Jane Q Sample", "B2"]);
+});
+
 test("Quality numbers on screen match document.json exactly", async ({ page }) => {
   const q = doc.quality;
   await page.goto(`/jobs/${job}/quality`);
@@ -112,4 +143,26 @@ test("The downloaded report is one self-contained file that opens offline", asyn
   await expect(p.locator(".tile").first()).toContainText(`${doc.quality.textRetention} %`);
   await expect(p.locator("table").first().locator("tr")).toHaveCount(doc.quality.pages.length + 1);
   await offline.close();
+});
+
+test("Rebuild tab: per-page scores, the rebuilt PDF, differences and the download", async ({ page, request }) => {
+  const rb = await (await request.get(`/api/jobs/${job}/files/rebuild.json`)).json();
+  expect(rb.pages).toHaveLength(11);
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByRole("tab", { name: "Rebuild" }).click();
+  await expect(page.getByTestId("rebuild-score")).toHaveText(`${rb.score} % of the words in place`);
+  await expect(page.getByTestId("rebuild-pages").locator("tbody tr")).toHaveCount(11);
+  await expect(page.locator(".rebuilt-view canvas").first()).toBeVisible();
+  await page.getByLabel("Show differences").check();
+  await expect(page.getByTestId("diff-image")).toHaveCount(11);
+  await expect(page.getByTestId("diff-image").first()).toHaveJSProperty("complete", true);
+  const link = page.getByRole("link", { name: "Download rebuilt.pdf" });
+  expect(await link.getAttribute("href")).toBe(`/api/jobs/${job}/files/rebuilt.pdf`);
+  const pdf = await request.get(`/api/jobs/${job}/files/rebuilt.pdf`);
+  expect(pdf.ok()).toBeTruthy();
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  const zip = await request.get(`/api/jobs/${job}/export.zip`);
+  const names = (await zip.body()).toString("latin1");
+  expect(names).toContain("rebuilt.pdf");
+  expect(names).toContain("rebuild.json");
 });

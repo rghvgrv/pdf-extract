@@ -15,7 +15,6 @@ export interface Settings {
   table_llm: string;
   text_model: string;
   vision_model: string;
-  mineru_tier?: string;
 }
 
 export interface Summary {
@@ -47,7 +46,6 @@ export interface Job {
   filename: string;
   pages: number | null;
   scanned_pages: number | null;
-  engine: string;
   preset: string;
   settings: Settings;
   status: Status;
@@ -65,8 +63,6 @@ export interface Job {
   partial: boolean;
   output_dir: string | null;
   summary: Summary | null;
-  mineru_output_dir: string | null;
-  mineru_summary: (Summary & { mineruVersion: string; tier: string }) | null;
   diagnostics: Diagnostics | null;
   error: string | null;
   duplicate_of?: string;
@@ -79,15 +75,11 @@ export interface Setup {
   ollama: { running: boolean; models: string[]; how_to_start?: string; host?: string };
   models: { text: { name: string; installed: boolean }; vision: { name: string; installed: boolean } };
   estimates: Record<string, number>;
-  recommended: { engine: string; preset: string; mineru_tier: string };
+  recommended: { preset: string };
   reasons: string[];
   warnings: string[];
   pull_commands: string[];
-  mineru: { installed: boolean; version: string | null; models_ok: Record<string, boolean>;
-    install_commands: string[] };
 }
-
-export type Engine = "docling" | "mineru";
 
 export type Presets = Record<string, { settings: Settings; estimate_gb: number }>;
 export interface Limits { cancel_grace_s: number; max_upload_mb: number; heartbeat_stale_s: number }
@@ -114,7 +106,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  setup: (recheck = false) => call<Setup>(`/api/setup${recheck ? "?recheck=true" : ""}`),
+  setup: () => call<Setup>("/api/setup"),
   presets: () => call<Presets>("/api/presets"),
   limits: () => call<Limits>("/api/limits"),
   memory: () => call<MemoryState>("/api/memory"),
@@ -135,22 +127,26 @@ export const api = {
     form.append("settings", JSON.stringify(settings));
     return call<Job[]>("/api/jobs", { method: "POST", body: form });
   },
-  file: (id: string, path: string, engine?: Engine) => `/api/jobs/${id}/files/${path}${engine ? `?engine=${engine}` : ""}`,
-  json: <T,>(id: string, path: string, engine?: Engine) => call<T>(api.file(id, path, engine)),
-  document: <T,>(id: string, engine?: Engine) => call<T>(`/api/jobs/${id}/document${engine ? `?engine=${engine}` : ""}`),
-  files: (id: string, engine?: Engine) => call<string[]>(`/api/jobs/${id}/files${engine ? `?engine=${engine}` : ""}`),
-  compare: <T,>(id: string) => call<T>(`/api/jobs/${id}/compare`),
-  text: async (id: string, path: string, engine?: Engine) => {
-    const r = await fetch(api.file(id, path, engine));
+  file: (id: string, path: string) => `/api/jobs/${id}/files/${path}`,
+  json: <T,>(id: string, path: string) => call<T>(api.file(id, path)),
+  document: <T,>(id: string) => call<T>(`/api/jobs/${id}/document`),
+  files: (id: string) => call<string[]>(`/api/jobs/${id}/files`),
+  text: async (id: string, path: string) => {
+    const r = await fetch(api.file(id, path));
     if (!r.ok) throw new ApiError(r.status, r.statusText);
     return r.text();
   },
 };
 
-export const STAGES = ["Parse", "Clean text", "Tables", "Images + charts", "Markdown + contacts",
-  "Analysis + key facts", "Accuracy check"];
-export const MINERU_STAGES = ["Parse (MinerU)", "Normalize", "Accuracy check", "Compare"];
-export const ENGINE_NAME: Record<string, string> = { docling: "Docling", mineru: "MinerU", both: "Both" };
+// what each of the pipeline's 7 steps is called on screen: while it runs, and once done
+export const STEPS = [["Reading the PDF…", "Read the PDF"], ["Cleaning up the text…", "Cleaned up the text"],
+  ["Finding tables…", "Found the tables"], ["Looking at pictures and charts…", "Looked at pictures and charts"],
+  ["Writing out the text…", "Wrote out the text"], ["Writing a summary…", "Wrote a summary"],
+  ["Checking the result…", "Checked the result"]];
+
+export const PRESET_NAME: Record<string, string> = { fast: "Quick (no AI)", standard: "With summary",
+  full: "Full (AI + pictures)", custom: "Custom" };
+export const presetName = (p: string) => PRESET_NAME[p] ?? title(p);
 
 export function clock(seconds: number) {
   const s = Math.max(0, Math.round(seconds));

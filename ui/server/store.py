@@ -5,12 +5,12 @@ import threading
 
 COLUMNS = {
     "id": "TEXT PRIMARY KEY", "filename": "TEXT", "sha256": "TEXT", "pages": "INTEGER",
-    "scanned_pages": "INTEGER", "engine": "TEXT", "preset": "TEXT", "settings": "JSON",
+    "scanned_pages": "INTEGER", "preset": "TEXT", "settings": "JSON",
     "status": "TEXT", "waiting_reason": "TEXT", "forced": "BOOL", "current_step": "INTEGER",
     "progress": "REAL", "eta_seconds": "INTEGER", "created_at": "TEXT", "started_at": "TEXT",
     "finished_at": "TEXT", "cancel_requested_at": "TEXT", "cancel_forced": "BOOL",
-    "stop_reason": "TEXT", "partial": "BOOL", "output_dir": "TEXT", "mineru_output_dir": "TEXT",
-    "summary": "JSON", "mineru_summary": "JSON", "diagnostics": "JSON", "error": "TEXT",
+    "stop_reason": "TEXT", "partial": "BOOL", "output_dir": "TEXT",
+    "summary": "JSON", "diagnostics": "JSON", "error": "TEXT",
 }
 JSON_FIELDS = {k for k, t in COLUMNS.items() if t == "JSON"}
 BOOL_FIELDS = {k for k, t in COLUMNS.items() if t == "BOOL"}
@@ -28,7 +28,7 @@ class Store:
 
     @staticmethod
     def _out(row):
-        job = dict(row)
+        job = {k: row[k] for k in row.keys() if k in COLUMNS}   # older databases have dropped columns
         for k in JSON_FIELDS:
             job[k] = json.loads(job[k]) if job[k] is not None else None
         for k in BOOL_FIELDS:

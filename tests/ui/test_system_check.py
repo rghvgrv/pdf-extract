@@ -2,7 +2,6 @@
 import pytest
 
 from pdf_extract import config as pconfig
-from tests.ui.helpers import upload
 from ui.server import setup_check
 
 TEXT, VISION = pconfig.TEXT_MODEL, pconfig.VISION_MODEL
@@ -16,7 +15,7 @@ def laptop(available, **extra):
 
 def test_reference_laptop_gets_fast_with_memory_warning():
     r = setup_check.recommend(laptop(2.6), RUNNING)
-    assert r["recommended"] == {"engine": "docling", "preset": "fast", "mineru_tier": "basic"}
+    assert r["recommended"] == {"preset": "fast"}
     assert "Very little free memory; close other apps." in r["warnings"]
     standard = setup_check.estimates()["standard"]
     assert any("Standard" in x and f"{standard} GB" in x for x in r["reasons"]), r["reasons"]
@@ -52,7 +51,7 @@ def test_big_machine_with_nvidia():
     prof = {"ram_total_gb": 32, "ram_available_gb": 20, "nvidia": [{"name": "RTX", "memory_gb": 12}],
             "disk_free_gb": 500, "on_battery": None}
     r = setup_check.recommend(prof, RUNNING)
-    assert r["recommended"]["preset"] == "full" and r["recommended"]["mineru_tier"] == "standard"
+    assert r["recommended"]["preset"] == "full"
 
 
 def test_every_probe_failing(monkeypatch):
@@ -72,18 +71,3 @@ def test_every_probe_failing(monkeypatch):
     assert prof["nvidia"] == []                     # no nvidia-smi = no NVIDIA GPU
     r = setup_check.recommend(prof, {"running": False, "models": []})
     assert r["recommended"]["preset"] == "fast"
-
-
-def test_without_mineru_setup_shows_install_commands_and_mineru_jobs_are_refused(client, monkeypatch):
-    from ui import config
-    from ui.server import setup_check
-    monkeypatch.setattr(config, "MINERU_BIN", config.ROOT / ".no-mineru" / "mineru-kit.exe")
-    monkeypatch.setattr(setup_check, "_mineru", {})
-    m = client.get("/api/setup?recheck=true").json()["mineru"]
-    assert m["installed"] is False and m["version"] is None
-    assert m["install_commands"][0] == "uv venv .mineru --python 3.12"
-    for engine in ("mineru", "both"):
-        r = upload(client, engine=engine, expect=422)
-        assert "MinerU is not installed" in r["detail"] and "uv venv .mineru" in r["detail"]
-    assert upload(client, engine="nope", expect=422)["detail"].startswith("engine must be")
-    monkeypatch.setattr(setup_check, "_mineru", {})

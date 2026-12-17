@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, clock, Job, title } from "../api";
+import { api, clock, Job, presetName, title } from "../api";
 import { Dialog, useInterval } from "../components";
 
 function took(j: Job) {
@@ -24,13 +24,13 @@ export default function History() {
       {jobs && !jobs.length && <p className="muted">No runs yet. <Link to="/">Start one</Link>.</p>}
       {jobs && jobs.length > 0 && (
         <table className="grid history">
-          <thead><tr><th>File</th><th>Status</th><th>Preset</th><th>Pages</th><th>Time</th><th>Created</th><th /></tr></thead>
+          <thead><tr><th>File</th><th>Status</th><th>Kind</th><th>Pages</th><th>Time</th><th>Created</th><th /></tr></thead>
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
                 <td><Link to={`/jobs/${j.id}`}>{j.filename}</Link></td>
                 <td><span className={`status ${j.status}`}>{title(j.status)}</span></td>
-                <td>{title(j.preset)}</td>
+                <td>{presetName(j.preset)}</td>
                 <td>{j.pages ?? "-"}</td>
                 <td>{took(j)}</td>
                 <td>{new Date(j.created_at).toLocaleString()}</td>

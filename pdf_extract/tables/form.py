@@ -1,0 +1,125 @@
+"""Forms (payslips, statements): one ruled box cut by full-width rules into
+sections - a title, blocks of "label : value" lines, and tables, maybe side by
+side under one middle line. Each section is read on its own: a field block as
+key-value fields, a table with the columns its own words line up in."""
+import re
+
+import pymupdf
+
+from pdf_extract.tables.meaning import _label_like, as_fields
+from pdf_extract.tables.read import read_table
+from pdf_extract.tables.words import phrases, table_words, text_lines
+
+LABEL_COLON_RE = re.compile(r"^(.*?\S)\s*:\s*(.*)$")
+
+
+def kv_pairs(line):
+    """[[label, value, label x, value x]] of a line made only of "label : value"
+    pairs, else None. The colon can end the label ("Name: Jo"), start the value
+    ("Name  : Jo") or sit inside one phrase."""
+    out, pend = [], None                      # pend: (label, colon seen, x)
+    for x0, _, ws in phrases(line):
+        text = " ".join(w.text for w in ws)
+        if pend and pend[1]:                  # "Label:" then its value
+            out.append([pend[0], text, pend[2], x0])
+            pend = None
+        elif pend:                            # "Label" then ": value"
+            if not text.startswith(":"):
+                return None
+            out.append([pend[0], text[1:].strip(), pend[2], x0])
+            pend = None
+        elif (m := LABEL_COLON_RE.match(text)) and _label_like(m.group(1)):
+            if m.group(2):
+                out.append([m.group(1), m.group(2), x0, x0])
+            else:
+                pend = (m.group(1), True, x0)
+        elif _label_like(text):
+            pend = (text, False, x0)
+        else:
+            return None
+    if pend and pend[1]:
+        out.append([pend[0], "", pend[2], pend[2]])     # "Signature:" left blank
+    elif pend:
+        return None
+    return out or None
+
+
+def _piece(lines, bbox, how):
+    """A field block as a table piece: Field | Value rows, the fields, and in colX the x of each
+    label and value column of the widest line (pairs side by side, for a rebuild)."""
+    rows = [[label, value] for line in lines for label, value, _, _ in line]
+    widest = max(lines, key=len)
+    return {"columns": ["Field", "Value"], "rows": rows, "title": "", "fields": as_fields(rows),
+            "layout": {"layout": "key-value", "titleRows": 0, "headerRows": 0, "groupRows": 0,
+                       "evidence": [how], "fields": as_fields(rows)},
+            "method": "form section: label : value lines", "continues": False,
+            "colX": [round(x, 1) for _, _, lx, vx in widest for x in (lx, vx)],
+            "grid": {"rows": len(rows), "columns": 2, "mergedCells": 0, "wrappedLinesJoined": 0,
+                     "bbox": [round(v, 1) for v in bbox]},
+            "confidence": "high", "flags": [], "llm": {"status": "not needed"}, "notes": [],
+            "spans": [], "gridHeaderRows": 0}
+
+
+def read_form(page, page_no, box, ctx):
+    """The pieces of a form in reading order, or None when the box is not a
+    form: it needs a field block and a table section between full-width rules."""
+    info = ctx["page"](page_no)
+    hs, vs = info["segs"]["h"], info["segs"]["v"]
+    rules = sorted(y for y, a, b in hs if box.y0 + 2 < y < box.y1 - 2
+                   and min(b, box.x1) - max(a, box.x0) >= 0.9 * box.width)
+    if not rules:
+        return None
+    words = table_words(page, box, ctx["wm"], info["fills"])
+    edges = [box.y0] + rules + [box.y1]
+    bands = []                                # (kind, y0, y1, lines)
+    for y0, y1 in zip(edges, edges[1:]):
+        ws = [w for w in words if y0 <= (w.rect.y0 + w.rect.y1) / 2 < y1]
+        if not ws:
+            continue
+        lines = text_lines(ws)
+        pairs = [kv_pairs(ln) for ln in lines]
+        if len(lines) >= 2 and all(pairs):
+            bands.append(("fields", y0, y1, pairs))
+        elif all(len(phrases(ln)) == 1 for ln in lines):
+            bands.append(("text", y0, y1, [" ".join(w.text for w in ln) for ln in lines]))
+        else:
+            bands.append(("table", y0, y1, lines))
+    kinds = {b[0] for b in bands}
+    if "fields" not in kinds or "table" not in kinds:
+        return None
+    pieces, title, k = [], "", 0
+    while k < len(bands):
+        kind, y0, y1, content = bands[k]
+        if kind == "text":
+            if not pieces:
+                title = " ".join(filter(None, [title, *content]))    # the form's name over everything
+            else:
+                pieces[-1]["notes"] += content
+            k += 1
+        elif kind == "fields":
+            pieces.append(_piece(content, (box.x0, y0, box.x1, y1), "a form's block of label : value lines"))
+            k += 1
+        else:                                 # neighbouring table bands: one region
+            end = k
+            while end + 1 < len(bands) and bands[end + 1][0] == "table":
+                end += 1
+            y1 = bands[end][2]
+            k = end + 1
+            # a line from the region's top to its bottom puts tables side by side
+            cuts = sorted(x for x, a, b in vs if box.x0 + 5 < x < box.x1 - 5
+                          and min(b, y1) - max(a, y0) >= 0.9 * (y1 - y0))
+            xs = [box.x0] + cuts + [box.x1]
+            for x0, x1 in zip(xs, xs[1:]):
+                sub = pymupdf.Rect(x0, y0, x1, y1)
+                t = read_table(page, page_no, sub, ctx)
+                if t is None:
+                    if table_words(page, sub, ctx["wm"], info["fills"]):
+                        return None           # words no table holds: the old reading keeps them
+                    continue
+                t["layout"]["evidence"].insert(0, "a table section of a form (cut at its full-width rules"
+                                               + (" and a line down the middle)" if cuts else ")"))
+                pieces.append(t)
+    if not pieces:
+        return None
+    pieces[0]["title"] = title
+    return pieces

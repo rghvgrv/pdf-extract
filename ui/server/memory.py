@@ -44,8 +44,8 @@ def ollama_rss_gb():
 
 # ---------------------------------------------------------------- estimates
 
-def estimate_gb(settings, scanned_pages=0, engine="docling", tier=None):
-    """GB a job needs: its Docling part, or its MinerU part, or the larger of the two (Both)."""
+def estimate_gb(settings, scanned_pages=0):
+    """GB a job needs."""
     need = config.MEMORY_NEED_GB
     docling = need["docling"] + config.MEMORY_MARGIN_GB
     if scanned_pages or settings.get("ocr"):
@@ -54,8 +54,7 @@ def estimate_gb(settings, scanned_pages=0, engine="docling", tier=None):
         docling += need["text_llm"]
     if settings.get("vision"):
         docling += need["vision_llm"]
-    mineru = need[f"mineru_{tier or config.MINERU_DEFAULT_TIER}"] + config.MEMORY_MARGIN_GB
-    return round({"docling": docling, "mineru": mineru, "both": max(docling, mineru)}[engine], 2)
+    return round(docling, 2)
 
 
 def calibrated(estimate, peaks):
@@ -136,10 +135,10 @@ class JobDiagnostics:
             self.ollama.append(s["ollama"])
         return s
 
-    def stage(self, event, engine="docling"):
+    def stage(self, event):
         if self.last is None or event.get("step") is None:
             return
-        st = self.stages.setdefault((engine, event["step"]), {"engine": engine, "step": event["step"]})
+        st = self.stages.setdefault(event["step"], {"step": event["step"]})
         when = "before" if event["type"] == "step_start" else "after"
         st[f"available_{when}"] = round(self.last["available"], 3)
         st[f"worker_rss_{when}"] = round(self.last["worker"], 3) if self.last["worker"] is not None else None
@@ -162,6 +161,6 @@ class JobDiagnostics:
                 "children_rss_gb_peak": r(max(self.children)) if self.children else 0,
                 "ollama_rss_gb_peak": r(max(self.ollama)) if self.ollama else "unknown",
                 "ollama_rss_gb_start": r(self.ollama[0]) if self.ollama else "unknown",
-                "stages": [self.stages[k] for k in sorted(self.stages, key=lambda k: (k[0] != "docling", k[1]))],
+                "stages": [self.stages[k] for k in sorted(self.stages)],
                 "memory_states": self.states, "worker": self.worker_info,
                 "samples": self.samples, "interval_s": config.MONITOR_INTERVAL_S}

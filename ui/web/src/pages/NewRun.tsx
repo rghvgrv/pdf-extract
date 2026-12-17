@@ -1,24 +1,25 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, api, Presets, Settings, Setup, title } from "../api";
+import { ApiError, api, Limits, presetName, Presets, Settings, Setup } from "../api";
 import { Command, Dialog } from "../components";
 import { pageCount } from "../pdf";
 
 interface Picked { file: File; pages?: number; error?: string }
 interface Conflict { status: number; detail: any; rest: Picked[]; created: string[] }
 
+const ORDER = ["fast", "standard", "full"];
 const DESCRIBE: Record<string, string> = {
-  fast: "Text, tables and vector charts. No LLM, no vision model.",
-  standard: "Fast plus the text model: summary and key facts.",
-  full: "Standard plus the vision model: pictures, raster charts, table layout checks.",
+  fast: "Text, tables and charts. The fastest; no AI.",
+  standard: "Adds a short summary and the key facts.",
+  full: "Adds descriptions of pictures and a second look at tricky tables.",
 };
 
 function needs(preset: string, setup: Setup | null): string | null {
   if (!setup || preset === "fast") return null;
-  if (!setup.ollama.running) return "Ollama is not running";
+  if (!setup.ollama.running) return "needs Ollama, which is not running";
   const missing = [setup.models.text, ...(preset === "full" ? [setup.models.vision] : [])]
     .filter((m) => !m.installed).map((m) => m.name);
-  return missing.length ? `${missing.join(", ")} not installed` : null;
+  return missing.length ? `needs ${missing.join(" and ")}, not installed` : null;
 }
 
 export default function NewRun() {
@@ -33,14 +34,12 @@ export default function NewRun() {
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [drag, setDrag] = useState(false);
-  const [engine, setEngine] = useState("docling");
-  const [tier, setTier] = useState<string | null>(null);
+  const [limits, setLimits] = useState<Limits | null>(null);
 
-  const recheck = async (again = false) => {
+  const recheck = async () => {
     setChecking(true);
     try {
-      const s = await api.setup(again);
-      setTier((t) => t ?? s.recommended.mineru_tier);
+      const s = await api.setup();
       setSetup(s);
       setSetupError("");
       setPreset((p) => p ?? s.recommended.preset);
@@ -53,7 +52,8 @@ export default function NewRun() {
   };
   useEffect(() => {
     recheck();
-    api.presets().then(setPresets);
+    api.presets().then(setPresets).catch(() => setSetupError("the settings could not be loaded"));
+    api.limits().then(setLimits).catch(() => undefined);
   }, []);
 
   const addFiles = (list: FileList | null) => {
@@ -81,19 +81,27 @@ export default function NewRun() {
     });
   };
 
-  // one request per file, so a 422 lands on its own file
-  async function submit(list: Picked[], body: object, created: string[] = []) {
+  // one request per file, so a 422 lands on its own file. Not enough memory: a lighter preset that
+  // fits is taken without asking; only when none fits is the question put
+  async function submit(list: Picked[], body: { preset: string; overrides: object; force: boolean },
+    created: string[] = [], notice = "") {
     setBusy(true);
     setConflict(null);
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       try {
-        const jobs = await api.submit(p.file, { engine, mineru_tier: tier ?? "basic", ...body });
+        const jobs = await api.submit(p.file, body);
         created.push(jobs[0].id);
         setFiles((old) => old.filter((x) => x.file !== p.file));
       } catch (e) {
+        const d = e instanceof ApiError ? e.detail : null;
+        if (e instanceof ApiError && e.status === 409 && d?.suggested_preset && !Object.keys(d.suggested_overrides || {}).length
+            && d.suggested_preset !== body.preset) {
+          notice = `Not enough free memory for ${presetName(body.preset)}: ${presetName(d.suggested_preset)} was used.`;
+          return submit(list.slice(i), { ...body, preset: d.suggested_preset, overrides: {} }, created, notice);
+        }
         if (e instanceof ApiError && (e.status === 409 || e.status === 507)) {
-          setConflict({ status: e.status, detail: e.detail, rest: list.slice(i), created });
+          setConflict({ status: e.status, detail: d, rest: list.slice(i), created });
           setBusy(false);
           return;
         }
@@ -102,7 +110,7 @@ export default function NewRun() {
       }
     }
     setBusy(false);
-    if (created.length) navigate(`/jobs/${created[0]}`);
+    if (created.length) navigate(`/jobs/${created[0]}`, { state: { notice } });
   }
 
   const ready = files.filter((f) => !f.error);
@@ -110,48 +118,34 @@ export default function NewRun() {
 
   return (
     <div className="page newrun">
-      <section className="panel" aria-label="Setup">
-        <div className="panel-head">
-          <h2>This machine</h2>
-          <button type="button" onClick={() => recheck(true)} disabled={checking}>{checking ? "Checking…" : "Recheck"}</button>
-        </div>
-        {setupError && <p className="error">Setup check failed: {setupError}</p>}
-        {!setup && !setupError && <p className="muted">Checking the machine…</p>}
-        {setup && <SetupPanel setup={setup} />}
-      </section>
+      <h1>Extract text and tables from PDFs</h1>
+      <label className={`dropzone big ${drag ? "over" : ""}`}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}>
+        <input type="file" accept="application/pdf,.pdf" multiple data-testid="file-input"
+          onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        <strong>Drop PDFs here</strong>
+        <span>or <u>choose files</u>{limits ? ` · up to ${limits.max_upload_mb} MB each` : ""} · nothing leaves this computer</span>
+      </label>
+      {files.length > 0 && (
+        <ul className="files">
+          {files.map((p, i) => (
+            <li key={i} className={p.error ? "has-error" : ""}>
+              <span className="name">{p.file.name}</span>
+              <span className="muted">{p.pages ? `${p.pages} pages` : p.error ? "" : "…"}</span>
+              {p.error && <span className="error">{p.error}</span>}
+              <button type="button" className="small-btn" aria-label={`Remove ${p.file.name}`}
+                onClick={() => setFiles((old) => old.filter((x) => x !== p))}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      <section className="panel" aria-label="Upload">
-        <h2>PDFs</h2>
-        <label className={`dropzone ${drag ? "over" : ""}`}
-          onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}>
-          <input type="file" accept="application/pdf,.pdf" multiple data-testid="file-input"
-            onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-          <span>Drop PDFs here, or <u>choose files</u></span>
-        </label>
-        {files.length > 0 && (
-          <ul className="files">
-            {files.map((p, i) => (
-              <li key={i} className={p.error ? "has-error" : ""}>
-                <span className="name">{p.file.name}</span>
-                <span className="muted">{p.pages ? `${p.pages} pages` : p.error ? "" : "…"}</span>
-                {p.error && <span className="error">{p.error}</span>}
-                <button type="button" className="small-btn" aria-label={`Remove ${p.file.name}`}
-                  onClick={() => setFiles((old) => old.filter((x) => x !== p))}>Remove</button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="panel" aria-label="Settings">
-        <h2>Settings {custom && <span className="badge">Custom</span>}</h2>
-        <EngineChoice setup={setup} engine={engine} setEngine={setEngine} tier={tier ?? "basic"} setTier={setTier}
-          avail={typeof avail === "number" ? avail : null} />
-        {engine === "mineru" && <p className="muted small">Presets apply to the Docling part; this run has none.</p>}
-        <div className="presets" role="radiogroup" aria-label="Preset">
-          {presets && ["fast", "standard", "full"].map((name) => {
+      <section aria-label="What to extract">
+        <div className="presets" role="radiogroup" aria-label="What to extract">
+          {!presets && <p className="muted">Loading the choices…</p>}
+          {presets && ORDER.map((name) => {
             const blocked = needs(name, setup);
             const est = presets[name].estimate_gb;
             const tight = typeof avail === "number" && avail < est;
@@ -159,70 +153,83 @@ export default function NewRun() {
               <label key={name} className={`preset ${preset === name ? "selected" : ""} ${blocked ? "disabled" : ""}`}>
                 <input type="radio" name="preset" value={name} checked={preset === name} disabled={!!blocked}
                   onChange={() => { setPreset(name); setOverrides({}); }} />
-                <strong>{title(name)}</strong>
-                {setup?.recommended.preset === name && <span className="badge ok">Recommended</span>}
+                <strong>{presetName(name)}</strong>
+                {setup?.recommended.preset === name && <span className="badge ok">Fits this computer</span>}
                 <span className="small">{DESCRIBE[name]}</span>
-                <span className={`small ${tight ? "warn-text" : "muted"}`}>
-                  needs about {est} GB{typeof avail === "number" ? ` · ${avail} GB available` : ""}
-                  {tight ? " · may not fit" : ""}
-                </span>
-                {blocked && <span className="small error">Unavailable: {blocked}</span>}
+                {tight && !blocked && <span className="small warn-text">may be short of memory</span>}
+                {blocked && <span className="small muted">Not available: {blocked}</span>}
               </label>
             );
           })}
         </div>
-        {settings && (
-          <details className="advanced">
-            <summary>Advanced</summary>
-            <div className="fields">
-              <label>Language <input value={settings.language} size={4}
-                onChange={(e) => change("language", e.target.value.trim().toLowerCase())} /></label>
-              <label>Docling OCR <select value={settings.docling_ocr} onChange={(e) => change("docling_ocr", e.target.value)}>
-                {["auto", "on", "off"].map((v) => <option key={v}>{v}</option>)}</select></label>
-              <label>Scan OCR engine <select value={settings.scan_ocr} onChange={(e) => change("scan_ocr", e.target.value)}>
-                {["paddle", "docling"].map((v) => <option key={v}>{v}</option>)}</select></label>
-              <label><input type="checkbox" checked={settings.clean_scans}
-                onChange={(e) => change("clean_scans", e.target.checked)} /> Scan cleanup</label>
-              <label><input type="checkbox" checked={settings.ocr}
-                onChange={(e) => change("ocr", e.target.checked)} /> Picture OCR</label>
-              <label>Table LLM <select value={settings.table_llm} onChange={(e) => change("table_llm", e.target.value)}>
-                {["auto", "always", "off"].map((v) => (
-                  <option key={v} disabled={!settings.vision && v !== "off"}>{v}</option>))}</select>
-                {!settings.vision && <span className="muted small"> needs the vision model (Full)</span>}</label>
-            </div>
-          </details>
+        {setup && !setup.ollama.running && (
+          <p className="notice small">The AI choices are off because Ollama is not running: only Quick (no AI) can be
+            used. Start it with <Command text="ollama serve" /> or open the Ollama app, then <button type="button"
+            className="small-btn" onClick={() => recheck()}>Check again</button></p>
         )}
-        <p className="muted small">The LLM never writes table values or extracted text: they always come from the PDF itself.</p>
-        <div className="actions">
-          <button type="button" className="primary" disabled={busy || !ready.length || !preset} onClick={start}>
-            {busy ? "Starting…" : ready.length > 1 ? `Start ${ready.length} runs` : "Start"}
-          </button>
-        </div>
+        {setupError && <p className="error">Could not check this computer: {setupError}. Quick (no AI) still works.</p>}
       </section>
+
+      <div className="actions extract">
+        <button type="button" className="primary big" disabled={busy || !ready.length || !preset} onClick={start}>
+          {busy ? "Starting…" : ready.length > 1 ? `Extract ${ready.length} PDFs` : "Extract"}
+        </button>
+        {!ready.length && <span className="muted small">Add a PDF first.</span>}
+        {custom && <span className="badge">changed in More options</span>}
+      </div>
+      <p className="muted small">Table values and text always come from the PDF itself; the AI only summarises and
+        describes.</p>
+
+      <details className="panel more">
+        <summary>More options</summary>
+        {settings && (
+          <div className="fields">
+            <label>Language of the text <input value={settings.language} size={4} aria-label="Language"
+              onChange={(e) => change("language", e.target.value.trim().toLowerCase())} /></label>
+            <label>Read text in scanned pages <select value={settings.docling_ocr}
+              onChange={(e) => change("docling_ocr", e.target.value)}>
+              {[["auto", "when a page is scanned"], ["on", "always"], ["off", "never"]].map(([v, t]) =>
+                <option key={v} value={v}>{t}</option>)}</select></label>
+            <label>Scan reader <select value={settings.scan_ocr} onChange={(e) => change("scan_ocr", e.target.value)}>
+              {[["paddle", "PaddleOCR"], ["docling", "built in"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+            </select></label>
+            <label><input type="checkbox" checked={settings.clean_scans}
+              onChange={(e) => change("clean_scans", e.target.checked)} /> Straighten and clean scans</label>
+            <label><input type="checkbox" checked={settings.ocr}
+              onChange={(e) => change("ocr", e.target.checked)} /> Read text inside pictures</label>
+            <label>AI check of tricky tables <select value={settings.table_llm}
+              onChange={(e) => change("table_llm", e.target.value)}>
+              {[["auto", "when unsure"], ["always", "every table"], ["off", "never"]].map(([v, t]) => (
+                <option key={v} value={v} disabled={!settings.vision && v !== "off"}>{t}</option>))}</select>
+              {!settings.vision && <span className="muted small"> needs Full (AI + pictures)</span>}</label>
+          </div>
+        )}
+        <div className="panel-head">
+          <h2>This computer</h2>
+          <button type="button" className="small-btn" onClick={() => recheck()} disabled={checking}>
+            {checking ? "Checking…" : "Check again"}</button>
+        </div>
+        {!setup && !setupError && <p className="muted">Checking this computer…</p>}
+        {setup && <SetupPanel setup={setup} />}
+      </details>
 
       {conflict && <MemoryDialog conflict={conflict} preset={preset!} onClose={() => {
         setConflict(null);
         if (conflict.created.length) navigate(`/jobs/${conflict.created[0]}`);
       }} onSuggested={() => submit(conflict.rest, {
         preset: conflict.detail.suggested_preset, overrides: conflict.detail.suggested_overrides || {}, force: false,
-      }, conflict.created)} onForce={() => submit(conflict.rest, { preset, overrides, force: true }, conflict.created)} />}
+      }, conflict.created)} onForce={() => submit(conflict.rest, { preset: preset!, overrides, force: true },
+        conflict.created)} />}
     </div>
   );
 }
 
 function SetupPanel({ setup }: { setup: Setup }) {
   const s = setup.system as Record<string, any>;
-  const gpus = Array.isArray(s.gpus) ? s.gpus.join(", ") : s.gpus;
-  const r = setup.recommended;
   return (
-    <div className="setup">
-      <p className="machine">
-        {s.cpu_name} · {s.ram_total_gb} GB RAM, <strong>{s.ram_available_gb} GB available</strong> · GPU: {gpus}
-        {" "}· {s.disk_free_gb} GB free disk{s.on_battery === true ? " · on battery" : ""}
-      </p>
-      <p><strong>Recommended for this machine:</strong> engine {title(r.engine)}, preset {title(r.preset)},
-        MinerU tier {r.mineru_tier}</p>
-      <ul className="reasons small">{setup.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>
+    <div className="setup small">
+      <p className="machine">{s.ram_total_gb} GB memory, <strong>{s.ram_available_gb} GB free</strong> ·{" "}
+        {s.disk_free_gb} GB free disk{s.on_battery === true ? " · on battery" : ""}</p>
       <div className="models" data-testid="models">
         {(["text", "vision"] as const).map((k) => (
           <p key={k}>{k === "text" ? "Text model" : "Vision model"}: <code>{setup.models[k].name}</code> ·{" "}
@@ -231,15 +238,10 @@ function SetupPanel({ setup }: { setup: Setup }) {
         ))}
         <p>Ollama: <span className={setup.ollama.running ? "ok-text" : "warn-text"} data-testid="ollama-state">
           {setup.ollama.running ? "running" : "not running"}</span></p>
-        {!setup.ollama.running && (
-          <p className="warn">Ollama is not running, so only Fast can be used. Start it with <Command text="ollama serve" />
-            {" "}or open the Ollama app.</p>
-        )}
         {setup.ollama.running && setup.pull_commands.map((c) => (
           <p key={c} className="warn">Missing model: <Command text={c} /></p>
         ))}
-        <p className="muted small">Models are set in <code>pdf_extract/config.py</code> (TEXT_MODEL, VISION_MODEL);
-          restart the app after changing them.</p>
+        <p className="muted">The models are set in <code>pdf_extract/config.py</code>; restart the app after a change.</p>
       </div>
       {setup.warnings.filter((w) => !w.startsWith("Start Ollama")).map((w, i) => <p key={i} className="warn">{w}</p>)}
     </div>
@@ -259,68 +261,18 @@ function MemoryDialog({ conflict, preset, onClose, onSuggested, onForce }: {
     );
   }
   const lighter = d.suggested_overrides?.ocr === false
-    ? `${title(d.suggested_preset)} without picture OCR` : title(d.suggested_preset);
+    ? `${presetName(d.suggested_preset)} without reading text in pictures` : presetName(d.suggested_preset);
   return (
-    <Dialog title="This run may not fit in memory" onClose={onClose} actions={<>
-      <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>
+    <Dialog title="Not enough free memory" onClose={onClose} actions={<>
+      {d.suggested_preset && <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>}
       <button type="button" onClick={onForce}>Start anyway</button>
       <button type="button" onClick={onClose}>Back</button>
     </>}>
-      <p>About {d.available_gb} GB is available; {title(preset)} needs about {d.estimate_gb} GB.
-        Close other apps, or use a lighter preset.</p>
+      <p>About {d.available_gb} GB is free; {presetName(preset)} needs about {d.estimate_gb} GB, and no other
+        choice fits as it is. Close other apps, use a lighter setting, or start anyway.</p>
       {String(d.message || "").includes("disk") && <p className="warn">{d.message}</p>}
-      <p className="muted small">The estimate is cautious until this machine has finished 3 runs with a preset; after
-        that it comes from measured memory. <strong>Start anyway</strong> is usually fine: a run that gets short of
-        memory stops at the next stage and keeps the files it has written.</p>
+      <p className="muted small"><strong>Start anyway</strong> is usually fine: if memory runs short, the run stops
+        before its next step and keeps what it has written.</p>
     </Dialog>
-  );
-}
-
-const TIERS: [string, string][] = [["flash", "Flash: PDF text only, no models"],
-  ["basic", "Basic: small models for OCR, formulas, tables (2 GB)"],
-  ["standard", "Standard: basic + a 1.2B document model (8 GB, slow on CPU)"],
-  ["advanced", "Advanced: standard with more compute (8 GB, slow on CPU)"]];
-
-function EngineChoice({ setup, engine, setEngine, tier, setTier, avail }: {
-  setup: Setup | null; engine: string; setEngine: (e: string) => void; tier: string; setTier: (t: string) => void;
-  avail: number | null;
-}) {
-  const m = setup?.mineru;
-  const ready = !!m?.installed;
-  const tierOff = (t: string) => {
-    const models = t === "flash" ? true : m?.models_ok?.[t === "advanced" ? "standard" : t];
-    if (!models) return "models missing";
-    if ((t === "standard" || t === "advanced") && avail !== null && avail < 8) return "needs 8 GB free";
-    return "";
-  };
-  return (
-    <div className="engine">
-      <div className="row" role="radiogroup" aria-label="Engine">
-        <strong>Engine</strong>
-        {[["docling", "Docling"], ["mineru", "MinerU"], ["both", "Both (compare)"]].map(([v, label]) => (
-          <label key={v} className={!ready && v !== "docling" ? "disabled" : ""}>
-            <input type="radio" name="engine" value={v} checked={engine === v} disabled={!ready && v !== "docling"}
-              onChange={() => setEngine(v)} /> {label}
-          </label>
-        ))}
-        {ready && (
-          <label>MinerU tier{" "}
-            <select value={tier} onChange={(e) => setTier(e.target.value)} disabled={engine === "docling"}
-              aria-label="MinerU tier">
-              {TIERS.map(([v, text]) => <option key={v} value={v} disabled={!!tierOff(v)}>
-                {text}{tierOff(v) ? ` · ${tierOff(v)}` : ""}</option>)}
-            </select>
-          </label>
-        )}
-      </div>
-      {m && !ready && (
-        <div className="warn small" data-testid="mineru-install">
-          <p>MinerU is not installed, so only Docling can be used. To add it:</p>
-          {m.install_commands.map((c) => <p key={c}><Command text={c} /></p>)}
-        </div>
-      )}
-      {ready && <p className="muted small">MinerU {m!.version}. Its table values are read by its own models;
-        Docling's come from the PDF's text layer.</p>}
-    </div>
   );
 }
