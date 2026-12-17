@@ -35,7 +35,7 @@ function docBoxes(doc: Doc): Box[] {
 }
 const cardId = (b: Box) => (b.kind === "table" ? `card-${b.key.replace(/-\d+$/, "")}` : `card-${b.key}`);
 
-const TABS = ["Markdown", "Tables", "Charts", "Images", "Analysis"] as const;
+const TABS = ["Markdown", "Tables", "Charts", "Images", "Analysis", "Rebuild"] as const;
 type Tab = typeof TABS[number];
 
 const firstPage = (pages: string) => parseInt(String(pages), 10) || 1;
@@ -133,6 +133,7 @@ export default function Results() {
                 {tab === "Charts" && !doc.charts.length && <p className="muted">No charts found.</p>}
                 {tab === "Images" && <Images id={id} images={doc.images} go={go} focus={focus} />}
                 {tab === "Analysis" && <Analysis id={id} />}
+                {tab === "Rebuild" && <Rebuild id={id} go={go} />}
               </div>
             </>
           )}
@@ -301,6 +302,51 @@ function Analysis({ id }: { id: string }) {
             <tr key={i}><td>{k.field}</td><td>{k.value}</td><td>{(k.pages || []).join(", ")}</td></tr>))}</tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+interface RebuildPage { page: number; score: number | null; words: number; inPlace: number; moved: number;
+  missing: number; extra: number; inkMatch: number; diff: string; movedWords: string[]; missingWords: string[];
+  extraWords: string[] }
+
+// The PDF made again from the extracted data, next to the original in the left pane (rebuild.json)
+function Rebuild({ id, go }: { id: string; go: Go }) {
+  const [r, setR] = useState<{ score: number | null; linePt: number; acrossPt: number; pages: RebuildPage[] } | null | undefined>(undefined);
+  const [diff, setDiff] = useState(false);
+  useEffect(() => { api.json<any>(id, "rebuild.json").then(setR).catch(() => setR(null)); }, [id]);
+  if (r === undefined) return <p className="muted">Loading…</p>;
+  if (!r) return <p className="muted">This run has no rebuilt PDF. Runs made with this version have one.</p>;
+  return (
+    <div className="rebuild">
+      <div className="row">
+        <strong data-testid="rebuild-score">{r.score ?? "-"} % of the words in place</strong>
+        <label><input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /> Show differences</label>
+        <a className="small-btn button" href={api.file(id, "rebuilt.pdf")} download>Download rebuilt.pdf</a>
+      </div>
+      <p className="muted small">The PDF made again from the extracted text, tables and pictures; the original is on
+        the left. A word counts as in place when it is on the same line as in the original (within {r.linePt} pt) and
+        at most {r.acrossPt} pt across from it.
+        {diff && " Red: only in the original. Blue: only in the rebuilt page."}</p>
+      <table className="grid small" data-testid="rebuild-pages">
+        <thead><tr><th>Page</th><th>Score</th><th>Missing</th><th>Moved</th><th>Extra</th><th /></tr></thead>
+        <tbody>{r.pages.map((p) => (
+          <tr key={p.page}>
+            <td>{p.page}</td>
+            <td className={p.score != null && p.score < 80 ? "warn-text" : ""}>{p.score == null ? "no text" : `${p.score} %`}</td>
+            <td title={p.missingWords.join(" ")}>{p.missing}</td>
+            <td title={p.movedWords.join(" ")}>{p.moved}</td>
+            <td title={p.extraWords.join(" ")}>{p.extra}</td>
+            <td><button type="button" className="small-btn" onClick={() => go(p.page)}>Go to page</button></td>
+          </tr>))}</tbody>
+      </table>
+      {diff
+        ? r.pages.map((p) => (
+          <figure key={p.page} className="diff-page">
+            <figcaption className="small">Page {p.page} · ink in common {p.inkMatch} %</figcaption>
+            <img src={api.file(id, p.diff)} alt={`Differences on page ${p.page}`} loading="lazy" data-testid="diff-image" />
+          </figure>))
+        : <div className="rebuilt-view"><PdfViewer url={api.file(id, "rebuilt.pdf")} /></div>}
     </div>
   );
 }

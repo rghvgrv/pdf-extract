@@ -14,42 +14,46 @@ LABEL_COLON_RE = re.compile(r"^(.*?\S)\s*:\s*(.*)$")
 
 
 def kv_pairs(line):
-    """[[label, value]] of a line made only of "label : value" pairs, else None.
-    The colon can end the label ("Name: Jo"), start the value ("Name  : Jo")
-    or sit inside one phrase."""
-    out, pend = [], None                      # pend: (label, colon seen)
-    for _, _, ws in phrases(line):
+    """[[label, value, label x, value x]] of a line made only of "label : value"
+    pairs, else None. The colon can end the label ("Name: Jo"), start the value
+    ("Name  : Jo") or sit inside one phrase."""
+    out, pend = [], None                      # pend: (label, colon seen, x)
+    for x0, _, ws in phrases(line):
         text = " ".join(w.text for w in ws)
         if pend and pend[1]:                  # "Label:" then its value
-            out.append([pend[0], text])
+            out.append([pend[0], text, pend[2], x0])
             pend = None
         elif pend:                            # "Label" then ": value"
             if not text.startswith(":"):
                 return None
-            out.append([pend[0], text[1:].strip()])
+            out.append([pend[0], text[1:].strip(), pend[2], x0])
             pend = None
         elif (m := LABEL_COLON_RE.match(text)) and _label_like(m.group(1)):
             if m.group(2):
-                out.append([m.group(1), m.group(2)])
+                out.append([m.group(1), m.group(2), x0, x0])
             else:
-                pend = (m.group(1), True)
+                pend = (m.group(1), True, x0)
         elif _label_like(text):
-            pend = (text, False)
+            pend = (text, False, x0)
         else:
             return None
     if pend and pend[1]:
-        out.append([pend[0], ""])             # "Signature:" left blank
+        out.append([pend[0], "", pend[2], pend[2]])     # "Signature:" left blank
     elif pend:
         return None
     return out or None
 
 
-def _piece(rows, bbox, how):
-    """A field block as a table piece: Field | Value rows and the fields."""
+def _piece(lines, bbox, how):
+    """A field block as a table piece: Field | Value rows, the fields, and in colX the x of each
+    label and value column of the widest line (pairs side by side, for a rebuild)."""
+    rows = [[label, value] for line in lines for label, value, _, _ in line]
+    widest = max(lines, key=len)
     return {"columns": ["Field", "Value"], "rows": rows, "title": "", "fields": as_fields(rows),
             "layout": {"layout": "key-value", "titleRows": 0, "headerRows": 0, "groupRows": 0,
                        "evidence": [how], "fields": as_fields(rows)},
-            "method": "form section: label : value lines", "continues": False, "colX": [bbox[0]],
+            "method": "form section: label : value lines", "continues": False,
+            "colX": [round(x, 1) for _, _, lx, vx in widest for x in (lx, vx)],
             "grid": {"rows": len(rows), "columns": 2, "mergedCells": 0, "wrappedLinesJoined": 0,
                      "bbox": [round(v, 1) for v in bbox]},
             "confidence": "high", "flags": [], "llm": {"status": "not needed"}, "notes": [],
@@ -93,8 +97,7 @@ def read_form(page, page_no, box, ctx):
                 pieces[-1]["notes"] += content
             k += 1
         elif kind == "fields":
-            rows = [p for line in content for p in line]
-            pieces.append(_piece(rows, (box.x0, y0, box.x1, y1), "a form's block of label : value lines"))
+            pieces.append(_piece(content, (box.x0, y0, box.x1, y1), "a form's block of label : value lines"))
             k += 1
         else:                                 # neighbouring table bands: one region
             end = k

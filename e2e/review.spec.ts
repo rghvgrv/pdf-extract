@@ -113,3 +113,25 @@ test("The downloaded report is one self-contained file that opens offline", asyn
   await expect(p.locator("table").first().locator("tr")).toHaveCount(doc.quality.pages.length + 1);
   await offline.close();
 });
+
+test("Rebuild tab: per-page scores, the rebuilt PDF, differences and the download", async ({ page, request }) => {
+  const rb = await (await request.get(`/api/jobs/${job}/files/rebuild.json`)).json();
+  expect(rb.pages).toHaveLength(11);
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByRole("tab", { name: "Rebuild" }).click();
+  await expect(page.getByTestId("rebuild-score")).toHaveText(`${rb.score} % of the words in place`);
+  await expect(page.getByTestId("rebuild-pages").locator("tbody tr")).toHaveCount(11);
+  await expect(page.locator(".rebuilt-view canvas").first()).toBeVisible();
+  await page.getByLabel("Show differences").check();
+  await expect(page.getByTestId("diff-image")).toHaveCount(11);
+  await expect(page.getByTestId("diff-image").first()).toHaveJSProperty("complete", true);
+  const link = page.getByRole("link", { name: "Download rebuilt.pdf" });
+  expect(await link.getAttribute("href")).toBe(`/api/jobs/${job}/files/rebuilt.pdf`);
+  const pdf = await request.get(`/api/jobs/${job}/files/rebuilt.pdf`);
+  expect(pdf.ok()).toBeTruthy();
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  const zip = await request.get(`/api/jobs/${job}/export.zip`);
+  const names = (await zip.body()).toString("latin1");
+  expect(names).toContain("rebuilt.pdf");
+  expect(names).toContain("rebuild.json");
+});

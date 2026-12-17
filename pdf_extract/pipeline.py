@@ -27,6 +27,7 @@ from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip,
 from pdf_extract.markdown import join_pages, page_markdowns
 from pdf_extract.analysis import analyse
 from pdf_extract.accuracy import accuracy_report
+from pdf_extract.rebuild import rebuild_and_compare, text_items
 
 
 # ======================================================================
@@ -267,6 +268,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                          + f", {plural(len(quality['toCheck']), 'item')} to check")
             for c in quality["toCheck"]:
                 run.warn(f"check {c['what']}: {c['why']}")
+            texts = text_items(doc, pdf)            # every text item's box and font size (rebuild)
 
     def box(rect):
         return [round(v, 1) for v in rect] if rect is not None else None
@@ -281,6 +283,9 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         "analysis": {k: v for k, v in analysis.items() if k not in ("keyFacts", "raw")},
         "keyFacts": analysis.get("keyFacts", []),
         "quality": quality,
+        "texts": texts,
+        # the left edge of each table's grid columns, by table (rebuild); [] when Docling's reading was kept
+        "tableColumnX": [[round(x, 1) for x in t.get("colX") or []] for t in tables],
         "tables": [{"tableNumber": i, "pages": page_range([t["page"], t["pageEnd"]]),
                     "caption": t["caption"], "columns": t["columns"], "rows": len(t["rows"]),
                     "source": t["source"], "method": t["method"], "layout": t["layout"]["layout"],
@@ -336,6 +341,11 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         },
     }
     save_json(paths["out"] / "document.json", result)
+    try:                                            # rebuilt.pdf and rebuild.json: the PDF made again from the data
+        rebuilt = rebuild_and_compare(pdf_path, paths["out"])
+        log(f"   rebuilt       {rebuilt['score']}% of the words in place (rebuild.json)")
+    except Exception as ex:
+        log(f"   rebuilt       failed: {type(ex).__name__}: {ex}")
 
     log(f"{SEP}\n RESULT: {pdf_path.name}")
     log(f"   type          {analysis.get('documentType') or '-'}")

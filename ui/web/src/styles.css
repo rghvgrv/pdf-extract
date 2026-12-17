@@ -196,3 +196,9 @@ td.span-approx { outline: 1px dashed var(--warn); outline-offset: -3px; }
 .bar-fill { display: block; width: 100%; background: var(--ok); border-radius: 2px 2px 0 0; }
 .bar-col.low .bar-fill { background: var(--bad); }
 .bar-label { position: absolute; bottom: -1.2rem; left: 0; right: 0; font-size: .7rem; color: var(--muted); text-align: center; }
+
+/* Rebuild tab */
+.rebuild .row { flex-wrap: wrap; }
+.rebuilt-view { height: 70vh; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.diff-page { margin: .6rem 0; }
+.diff-page img { max-width: 100%; border: 1px solid var(--line); }
