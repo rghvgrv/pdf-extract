@@ -155,8 +155,10 @@ def _wrap_threshold(gaps):
     return cut if best >= 1.4 else None
 
 
-def build_grid(box, words, segs):
-    """Rows, columns and merged cells of the table in box."""
+def build_grid(box, words, segs, cols=None):
+    """Rows, columns and merged cells of the table in box. cols: the left edge of
+    each column, from the same table's part on the page before; then the columns
+    are taken from there, not found again."""
     if len(words) < 2:
         return None
     lines = text_lines(words)
@@ -197,7 +199,10 @@ def build_grid(box, words, segs):
     col_x = [x_left] + inner_v + [x_right]
     kinds = {x: "line" for x in inner_v}
     added = 0
-    for x, width, crossing in whitespace_gaps(lines, x_left, x_right):
+    if cols:            # a column can be empty on this page: its edges still count
+        col_x = [min(x_left, cols[0])] + list(cols[1:]) + [max(x_right, cols[-1] + 1)]
+        kinds = {x: "page before" for x in cols[1:]}
+    for x, width, crossing in ([] if cols else whitespace_gaps(lines, x_left, x_right)):
         # a gap with a drawn line in it is that line's boundary, not a second one
         if any(x - width / 2 - 2 <= c <= x + width / 2 + 2 for c in col_x):
             continue
@@ -206,7 +211,8 @@ def build_grid(box, words, segs):
             kinds[x] = "space"
             added += 1
     col_x.sort()
-    columns_from = "lines" if inner_v and not added else "white space" if not inner_v else "lines + white space"
+    columns_from = "the table's part on the page before" if cols else \
+        "lines" if inner_v and not added else "white space" if not inner_v else "lines + white space"
 
     def col_of(x):
         return max(0, min(len(col_x) - 2, sum(1 for c in col_x[1:-1] if x >= c)))
@@ -366,9 +372,11 @@ def build_grid(box, words, segs):
             ws = [w for i in range(a, b + 1) for j in range(p, q + 1) for w in base.get((i, j), [])]
             cells.append(GCell(a, p, b - a + 1, q - p + 1, ws, (col_x[p], row_y[a], col_x[q + 1], row_y[b + 1])))
 
-    # ---- rows and columns without any text go (a double border, padding)
+    # ---- rows and columns without any text go (a double border, padding); columns taken from
+    # the page before stay, empty or not
     keep_r = [i for i in range(n_rows) if any(c.words and c.row <= i < c.row + c.rowspan for c in cells)]
-    keep_c = [j for j in range(n_cols) if any(c.words and c.col <= j < c.col + c.colspan for c in cells)]
+    keep_c = list(range(n_cols)) if cols else \
+        [j for j in range(n_cols) if any(c.words and c.col <= j < c.col + c.colspan for c in cells)]
     rmap, cmap = {k: i for i, k in enumerate(keep_r)}, {k: i for i, k in enumerate(keep_c)}
     final = []
     for c in cells:

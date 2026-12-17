@@ -17,7 +17,8 @@ def alnum(text):
 def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
                     analysis, markdown, scanned, settings):
     """Per page: share of the PDF's own words (watermarks, headers and footers
-    left out) found in document.md, next to the OCR confidence of scans. Per
+    left out) found in document.md; for scanned pages only the OCR confidence
+    (their words come from our own OCR, so there is nothing to compare with). Per
     table: match with the PDF. Per key fact: is the value in the text?"""
     scans = {s["page"]: s for s in scan_report}
     pages, kept_all, total_all, to_check = [], 0, 0, []
@@ -34,11 +35,13 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         source = "text layer" if n not in scanned else \
             ("PaddleOCR (cleaned scan)" if scan and scan.get(
                 "ocrLines") else "Docling OCR")
+        if n in scanned:      # compared with our own OCR text: that would only measure OCR against OCR
+            source += " - not measurable: text comes from OCR"
         entry = {"page": n, "source": source, "words": total,
-                 "retention": round(kept / total * 100, 2) if total else None}
+                 "retention": round(kept / total * 100, 2) if total and n not in scanned else None}
         if scan:
             entry["ocrConfidence"] = scan.get("ocrConfidence")
-        if total:
+        if total and n not in scanned:
             kept_all, total_all = kept_all + kept, total_all + total
         reasons = []
         if entry["retention"] is not None and entry["retention"] < PAGE_CHECK_RETENTION:

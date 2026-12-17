@@ -17,7 +17,8 @@ from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdo
 from pdf_extract.geometry import item_rect, walk
 from pdf_extract.scans import prepare_scans
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
-from pdf_extract.cleanup import (clean_docling_text, fix_table_captions, headers_and_footers, hyphen_facts, join_split_paragraphs)
+from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions,
+                                headers_and_footers, hyphen_facts, join_split_paragraphs)
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.output import table_chunks, table_to_markdown
 from pdf_extract.tables.extract import extract_tables
@@ -91,6 +92,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         with run.step("2/7 CLEAN TEXT (watermarks, headers/footers, split paragraphs, spacing)") as notes:
             wm = detect_watermarks(pdf)
             wm_removed = remove_watermarks(doc, wm)
+            filled = fill_empty_pages(doc, pdf, wm, scanned, run)
+            reordered = column_order(doc)
             # one log line per watermark: lines of one tiled phrase cut at
             # different places ("o Not Pay - Sample  Do Not ...") are the same
             seen = {}
@@ -112,7 +115,11 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             fix_table_captions(doc, [i for i, _ in walk(doc) if isinstance(i, TableItem)])
             notes.append(f"{plural(len(wm.found), 'watermark')} ({wm_removed} removals), "
                          f"{moved} header/footer items moved out of the body, "
-                         f"{plural(len(joins), 'split paragraph')} joined, {changed} items cleaned")
+                         f"{plural(len(joins), 'split paragraph')} joined, {changed} items cleaned"
+                         + (f", {plural(len(filled), 'page')} Docling left empty filled from the text layer"
+                            if filled else "")
+                         + (f", two-column reading order fixed on page {', '.join(map(str, reordered))}"
+                            if reordered else ""))
 
             pictures, table_items, follows, last_table = [], [], {}, None
             for item, _ in walk(doc):
@@ -220,11 +227,15 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                 if s["page"] in pages_md:
                     pages_md[s["page"]] += f"\n\n**[Signature - drawn in the PDF]** ({s['file']})\n\n" + \
                         signature_markdown(s)
-            for old, new in replacements:
+            for old, new, which in replacements:
                 for n, md in pages_md.items():
                     if old and md.count(old) == 1:
                         pages_md[n] = md.replace(old, new)
                         break
+                else:
+                    run.warn(f"{which}: our reading could not be put into document.md (Docling's text "
+                             "for it was not found once on one page) - document.md keeps Docling's version, "
+                             "the tables/ files have ours")
             plain = strip_markdown(join_pages(pages_md))
             for t in tables:
                 if t["source"].endswith("-recovered") and t["page"] in pages_md:

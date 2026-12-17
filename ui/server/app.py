@@ -175,7 +175,9 @@ def create_app(data_dir=None, output_root=None):
         out = []
         for name, data, pages, scanned in uploads:
             sha = hashlib.sha256(data).hexdigest()
-            dup = next((j for j in store.all("WHERE status = 'done' AND sha256 = ?", (sha,)) if j["settings"] == s), None)
+            # the same PDF with the same settings: its result is shown, if its output is still there
+            dup = next((j for j in store.all("WHERE status = 'done' AND sha256 = ?", (sha,)) if j["settings"] == s
+                        and j["output_dir"] and (Path(j["output_dir"]) / "document.json").is_file()), None)
             if dup:
                 out.append({**manager.view(dup), "duplicate_of": dup["id"]})
                 continue

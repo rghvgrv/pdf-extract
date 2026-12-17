@@ -4,6 +4,7 @@ import json
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import psutil
 import pymupdf
@@ -66,6 +67,13 @@ def test_run_stream_and_export(client):
     # the same file and settings again: the finished job, not a new run
     dup = upload(client)[0]
     assert dup["duplicate_of"] == job["id"]
+    # ...but only while its output is still there: without document.json it runs fresh
+    out = Path(done["output_dir"]) / "document.json"
+    out.rename(out.with_suffix(".gone"))
+    fresh = upload(client)[0]
+    assert "duplicate_of" not in fresh and fresh["id"] != job["id"]
+    client.post(f"/api/jobs/{fresh['id']}/cancel")
+    wait(client, fresh["id"])
 
 
 def test_cancel_then_next_job_runs(client):

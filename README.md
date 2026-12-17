@@ -6,9 +6,9 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 
 ## Features
 
-- **Text**: reading order (multi-column too), page headers / footers / page numbers moved out of the body, text watermarks removed, paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
+- **Text**: reading order (multi-column too: a page in two columns is read column by column, band by band, with a heading over both columns in its place), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text), text watermarks removed, a page Docling returns empty filled from the PDF's text layer (with a warning), paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
 - **Tables**: every value comes from the PDF's own text, not from OCR or a model.
-  - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows.
+  - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows; a table going on over the page joined into one, also when a column is empty on the next page.
   - Tables Docling misses are recovered from ruling lines or from column-aligned text.
   - Two tables side by side are split; tables continuing on the next page are merged.
   - Captions, footnotes and notes kept; superscripts (`cm²`, footnote markers) and math-font minus signs handled.
@@ -21,7 +21,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 - **Pictures**: saved and classified; PaddleOCR text; description and chart data from the vision model (raster charts); QR / barcodes decoded.
 - **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer.
 - **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
-- **Accuracy report**: share of the PDF's words found in the output per page, OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
+- **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
 
 ## Requirements
 
@@ -103,6 +103,7 @@ A local web app on top of the same pipeline: upload PDFs, follow each run live, 
 6. **Rebuild:** each run draws `rebuilt.pdf` from the extracted data alone (text at its place and size, tables on their columns, form fields, pictures) and compares it with the original page by page. The tab shows the score per page (words of the original found in place; watermark words left out), the rebuilt pages, **Show differences** (red: only in the original, blue: only in the rebuilt page) and **Download rebuilt.pdf**. A low score points at a page worth checking.
 7. **How good is it?** (the Quality page): headline numbers, confidence counts and per-page bars, and **Download report** as one HTML file that opens offline.
 8. **History** lists earlier runs; Delete removes a run and its files.
+9. **Run again:** uploading a PDF already extracted with the same settings shows that result (while its output folder is still there) with a note and a **Run again** button; every finished run has **Run again** too, to extract it fresh, for example after an update.
 
  job and its files.
 
@@ -179,7 +180,7 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 

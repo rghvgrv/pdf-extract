@@ -2,11 +2,14 @@
 import math
 import re
 
-from docling_core.types.doc import ContentLayer, DocItemLabel, PictureItem, TableItem, TextItem
+import pymupdf
+from docling_core.types.doc import (BoundingBox, ContentLayer, CoordOrigin, DocItemLabel, PictureItem,
+                                    ProvenanceItem, TableItem, TextItem)
 
 from pdf_extract.config import HEADER_REPEAT_SHARE, JOIN_MIN_CHARS, PAGE_BAND_SHARE, PAGE_NUMBER_RE
 from pdf_extract.text import fix_chars, fix_spacing, normalize_text
 from pdf_extract.geometry import item_rect, page_of, walk
+from pdf_extract.tables.words import phrases, table_words, text_lines
 
 
 # ======================================================================
@@ -61,10 +64,73 @@ def clean_docling_text(doc, restore):
     return changed
 
 
+def fill_empty_pages(doc, pdf, wm, scanned, run):
+    """A page with a text layer for which Docling returned nothing in the body
+    would be lost: its words go in as text items, in reading order after the
+    pages before - one item per table-like line (words far apart: the table
+    step can still read them as a table), prose lines joined into paragraphs
+    where the gap between lines is small. Returns the pages filled."""
+    on_page = {}
+    for item, _ in walk(doc, traverse_pictures=False):
+        if item.prov:
+            on_page.setdefault(item.prov[0].page_no, []).append(item)
+    filled = []
+    for n in range(1, len(pdf) + 1):
+        if n in scanned or on_page.get(n) or n not in doc.pages:
+            continue
+        lines = text_lines(table_words(pdf[n - 1], pdf[n - 1].rect, wm))
+        if not lines:
+            continue
+        blocks = []                     # [[line, ...]]: one text item each
+        for ln in lines:
+            last = blocks[-1][-1] if blocks else None
+            prose = len(phrases(ln)) == 1
+            if last and prose and len(phrases(last)) == 1 and \
+                    min(w.rect.y0 for w in ln) - max(w.rect.y1 for w in last) <= 0.8 * max(w.size for w in ln):
+                blocks[-1].append(ln)
+            else:
+                blocks.append([ln])
+        # after the last body item of the pages before (a direct child of the body), else first
+        before = [it for it, _ in walk(doc, traverse_pictures=False)
+                  if it.prov and it.prov[0].page_no < n and it.parent and it.parent.cref == "#/body"]
+        first = [it for it, _ in walk(doc, traverse_pictures=False) if it.parent and it.parent.cref == "#/body"]
+        sibling, after = (before[-1], True) if before else (first[0], False) if first else (None, True)
+        for block in blocks:
+            text = " ".join(" ".join(w.text for w in ln) for ln in block)
+            box = pymupdf.Rect(block[0][0].rect)
+            for w in (w for ln in block for w in ln):
+                box |= w.rect
+            prov = ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
+                l=box.x0, t=box.y0, r=box.x1, b=box.y1, coord_origin=CoordOrigin.TOPLEFT))
+            sibling = doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=text, prov=prov,
+                                      after=after) if sibling is not None else \
+                doc.add_text(label=DocItemLabel.TEXT, text=text, prov=prov)
+            after = True
+        filled.append(n)
+        run.warn(f"page {n}: Docling returned nothing for this page - its text was added from the PDF's text layer")
+    return filled
+
+
+AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}\b")
+
+
+def page_like(items):
+    """Do the numbers that differ between these (page, text) lines count pages?
+    Each such number is its page's number plus the same offset on every line
+    ("Report | 12" on page 1, "Report | 13" on page 2); numbers that do not
+    differ ("of 10", "2024") are fine. Amounts that differ freely ("Closing
+    balance 1,234" / "2,050.10") are each page's own text."""
+    nums = [(p, [int(x) for x in re.findall(r"\d+", t)]) for p, t in items]
+    return all(len({ns[k] for _, ns in nums}) == 1 or len({ns[k] - p for p, ns in nums}) == 1
+               for k in range(len(nums[0][1])))
+
+
 def headers_and_footers(doc, n_pages):
     """Running headers, footers and page numbers out of the body: the ones
     Docling labelled, plus text it left in the body that repeats in the top
-    or bottom band of many pages (numbers ignored, so "Page 3" = "Page 4").
+    or bottom band of many pages. Numbers may differ only as page numbers do
+    ("Page 3" = "Page 4", page_like); a line with other changing numbers or an
+    amount on one page is kept as text, also when Docling labelled it.
     Returns ({pageHeaders, pageFooters}, {page: [Rect]})."""
     found = {"pageHeaders": {}, "pageFooters": {}}
     rects = {}
@@ -78,15 +144,28 @@ def headers_and_footers(doc, n_pages):
             key, {"text": item.text.strip(), "pages": set(), "source": source})
         e["pages"].add(page_no)
 
+    # Docling's own headers and footers, except a line whose numbers differ from page to page
+    # without counting pages ("Closing balance 1,234.00" at the foot of each page of a bank
+    # statement), or an amount on one page only: that is the page's own text and goes back
+    docling = []
     for item, _ in walk(doc, layers={ContentLayer.FURNITURE}):
         if isinstance(item, TextItem) and (item.text or "").strip():
             page_no, rect = item_rect(item, doc)
-            top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
-            kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
-                (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
-            record(kind, item, "docling")
+            docling.append((re.sub(r"\d+", "#", normalize_text(item.text)), page_no, rect, item))
+    lines_of = {}
+    for key, page_no, _, item in docling:
+        lines_of.setdefault(key, []).append((page_no, normalize_text(item.text)))
+    for key, page_no, rect, item in docling:
+        lines = lines_of[key]
+        if (len(lines) >= 2 and not page_like(lines)) or (len(lines) == 1 and AMOUNT_RE.search(item.text)):
+            item.content_layer = ContentLayer.BODY
+            continue
+        top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
+        kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
+            (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
+        record(kind, item, "docling")
 
-    band_items, pages_of = [], {}
+    band_items, pages_of, texts_of = [], {}, {}
     for item, _ in walk(doc, traverse_pictures=False):
         if not isinstance(item, TextItem) or not (item.text or "").strip() or len(item.text) > 200:
             continue
@@ -105,17 +184,102 @@ def headers_and_footers(doc, n_pages):
             text = normalize_text(item.text)
             key = (zone, text if heading else re.sub(r"\d+", "#", text))
             band_items.append((key, item))
+            texts_of.setdefault(key, []).append((page_no, text))
             pages_of.setdefault(key, set()).add(page_no)
     need = max(2, math.ceil(n_pages * HEADER_REPEAT_SHARE))
     moved = 0
     for key, item in band_items:
-        if (n_pages >= 2 and len(pages_of[key]) >= need) or PAGE_NUMBER_RE.match(item.text):
+        if (n_pages >= 2 and len(pages_of[key]) >= need and page_like(texts_of[key])) \
+                or PAGE_NUMBER_RE.match(item.text):
             item.content_layer = ContentLayer.FURNITURE
             record(key[0], item, "repeated in the page margin")
             moved += 1
     result = {k: [{"text": e["text"], "pages": sorted(p for p in e["pages"] if p), "source": e["source"]}
                   for e in v.values()] for k, v in found.items()}
     return result, rects, moved
+
+
+def column_order(doc):
+    """Docling can read a two-column page down the whole left column, past a heading
+    across both columns, then the right one. On a page that has two columns of
+    prose (items on both sides of a gap near the middle that no narrow item
+    crosses, each side with a paragraph), the top-level body items are put in
+    reading order: the page cut into bands at the items across the gap (titles,
+    headings, wide tables and pictures); in each band the left column top to
+    bottom, then the right one. A list or other group moves as a whole. Other
+    pages are left as they are. Returns the pages reordered."""
+    children = list(doc.body.children)
+    nodes = {}                                    # page -> [(slot, node, rect, chars)]
+    for slot, ref in enumerate(children):
+        node = ref.resolve(doc)
+        if getattr(node, "content_layer", ContentLayer.BODY) != ContentLayer.BODY:
+            continue
+        parts = [(it, *item_rect(it, doc)) for it, _ in doc.iterate_items(root=node, traverse_pictures=False)]
+        parts = [(it, p, r) for it, p, r in parts if r is not None]
+        if not parts:
+            continue
+        page = parts[0][1]
+        rect = pymupdf.Rect(parts[0][2])
+        for _, p, r in parts[1:]:
+            if p == page:
+                rect |= r
+        chars = sum(len(getattr(it, "text", "") or "") for it, p, _ in parts if p == page)
+        nodes.setdefault(page, []).append((slot, node, rect, chars, max(
+            len(getattr(it, "text", "") or "") for it, _, _ in parts)))
+    done = []
+    for page, on in nodes.items():
+        width = doc.pages[page].size.width
+        reach, gaps = None, []
+        # the gap between the columns, from the narrow items that are not headings (a centred
+        # title over both columns crosses it, in a band of its own)
+        for r in sorted((r for _, node, r, _, _ in on if r.width < 0.55 * width and getattr(node, "label", None)
+                         not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)), key=lambda r: r.x0):
+            if reach is not None and r.x0 > reach + 4:
+                gaps.append((r.x0 - reach, (reach + r.x0) / 2))
+            reach = r.x1 if reach is None else max(reach, r.x1)
+        gaps = [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
+        if not gaps:
+            continue
+        g = max(gaps)[1]
+        left = [n for n in on if n[2].x1 <= g]
+        right = [n for n in on if n[2].x0 >= g]
+        if any(sum(n[3] for n in side) < 200 or max(n[4] for n in side) < 80 for side in (left, right) if side) \
+                or not left or not right:
+            continue                              # no two columns of prose: not a column layout
+        # a heading over both columns, also when it is short: starts at the left column's edge,
+        # with right-column items above and below it, and the right column clear one heading
+        # height above and below it (a section break; a paragraph break leaves less space) and
+        # starting again within 3 heading heights under it (both columns go on below it)
+        x_left = min(n[2].x0 for n in left)
+
+        def heads_band(n):
+            r = n[2]
+            h = r.height
+            below = [m[2].y0 for m in right if m[2].y0 >= r.y1]
+            return getattr(n[1], "label", None) in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE) \
+                and abs(r.x0 - x_left) <= 3 and below and min(below) - r.y1 <= 3 * h \
+                and any(m[2].y1 <= r.y0 for m in right) \
+                and not any(m[2].y0 < r.y1 + h and m[2].y1 > r.y0 - h for m in right)
+        across = sorted((n for n in on if n[2].x0 < g < n[2].x1 or (n in left and heads_band(n))),
+                        key=lambda n: n[2].y0)
+        left = [n for n in left if n not in across]
+        order, top = [], float("-inf")
+        for cut in across + [None]:
+            bottom = cut[2].y0 if cut else float("inf")
+            for side in (left, right):
+                order += sorted((n for n in side if top <= n[2].y0 < bottom), key=lambda n: n[2].y0)
+            if cut:
+                order.append(cut)
+                top = cut[2].y0
+        slots = sorted(n[0] for n in on)
+        if [n[0] for n in order] == slots:
+            continue
+        for slot, n in zip(slots, order):
+            children[slot] = n[1].get_ref()
+        done.append(page)
+    if done:
+        doc.body.children = children
+    return sorted(done)
 
 
 def join_split_paragraphs(doc, compounds):

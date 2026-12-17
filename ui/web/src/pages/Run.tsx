@@ -61,7 +61,7 @@ function stopReason(job: Job, limits: Limits | null) {
 export default function Run() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const notice = (useLocation().state as { notice?: string } | null)?.notice;
+  const { notice, reused } = (useLocation().state as { notice?: string; reused?: boolean } | null) ?? {};
   const [job, setJob] = useState<Job | null>(null);
   const [events, setEvents] = useState<Ev[]>([]);
   const [memory, setMemory] = useState<MemoryState | null>(null);
@@ -171,6 +171,11 @@ export default function Run() {
       </div>
 
       {notice && <p className="notice">{notice}</p>}
+      {reused && job.status === "done" && (
+        <p className="notice" data-testid="reused-notice">This PDF was already processed with these settings on{" "}
+          {new Date(job.finished_at ?? job.created_at).toLocaleString()} - showing that result.{" "}
+          <button type="button" onClick={() => retry()}>Run again</button></p>
+      )}
       <section aria-label="Steps">
         <ol className="stages">
           {stages.map((s) => (
@@ -200,6 +205,8 @@ export default function Run() {
           <div className="actions">
             <Link className="button primary" to={`/jobs/${id}/results`}>Open results</Link>
             <Link className="button" to={`/jobs/${id}/quality`}>How good is it?</Link>
+            <button type="button" onClick={() => retry()} title="Extract this PDF again, with the same settings">
+              Run again</button>
             <a className="button" href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
           </div>
         </section>

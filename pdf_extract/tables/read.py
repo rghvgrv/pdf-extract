@@ -12,9 +12,9 @@ from pdf_extract.tables.meaning import ask_table_meaning, assemble, check_meanin
 # Layers 2-6 for one table
 # ----------------------------------------------------------------------
 
-def read_table(page, page_no, box, ctx):
+def read_table(page, page_no, box, ctx, cols=None):
     """One table, from words and lines to columns and rows. None if no grid
-    of at least 2 x 2 can be built."""
+    of at least 2 x 2 can be built. cols: column left edges to use (build_grid)."""
     info = ctx["page"](page_no)
     words = table_words(page, box, ctx["wm"], info["fills"])
     # a "Continued" line is a page marker, not part of the table
@@ -22,7 +22,7 @@ def read_table(page, page_no, box, ctx):
     if marker_lines:
         drop = {id(w) for ln in marker_lines for w in ln}
         words = [w for w in words if id(w) not in drop]
-    grid = build_grid(box, words, info["segs"])
+    grid = build_grid(box, words, info["segs"], cols)
     if grid is None or grid.n_cols < TABLE_MIN_COLS or grid.n_rows < TABLE_MIN_ROWS:
         return None
     rules = decide_meaning(grid, info["fills"], info["segs"]["h"])
@@ -69,7 +69,7 @@ def read_table(page, page_no, box, ctx):
                 flags.append(f"the LLM could not settle it ({'; '.join(llm.get('reasons', [llm['status']]))})")
     columns, rows, title, fields = assemble(grid, decision["titleRows"], decision["headerRows"],
                                             decision["layout"], set(decision["continuations"]),
-                                            decision.get("groups", {}))
+                                            decision.get("groups", {}), keep_empty=bool(cols))
     marker = [r for r in rows if CONTINUED_RE.match(" ".join(x for x in r[1 if columns[0] == "Group" else 0:] if x))]
     rows = [r for r in rows if r not in marker]
     # a rule typed as text ("-------  ------") is not a row
