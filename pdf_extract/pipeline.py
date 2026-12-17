@@ -220,11 +220,15 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                 if s["page"] in pages_md:
                     pages_md[s["page"]] += f"\n\n**[Signature - drawn in the PDF]** ({s['file']})\n\n" + \
                         signature_markdown(s)
-            for old, new in replacements:
+            for old, new, which in replacements:
                 for n, md in pages_md.items():
                     if old and md.count(old) == 1:
                         pages_md[n] = md.replace(old, new)
                         break
+                else:
+                    run.warn(f"{which}: our reading could not be put into document.md (Docling's text "
+                             "for it was not found once on one page) - document.md keeps Docling's version, "
+                             "the tables/ files have ours")
             plain = strip_markdown(join_pages(pages_md))
             for t in tables:
                 if t["source"].endswith("-recovered") and t["page"] in pages_md:

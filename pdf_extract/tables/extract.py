@@ -32,7 +32,7 @@ def texts_in(doc, page_no, rect):
 def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, scanned=()):
     """Every table: Docling's tables read through the layers, ruled tables
     Docling missed added, tables running over a page break merged. Returns
-    (tables, markdown replacements [(Docling's markdown, ours)])."""
+    (tables, markdown replacements [(Docling's markdown, ours, which table)])."""
     cache = {}
 
     def page_info(n):
@@ -117,7 +117,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                                                        + "".join("\n\n" + n for n in x["notes"])
                                                        for x in [t] + [x for _, x in beside])
                                          # Docling's table footnotes: left out of its table markdown
-                                         + "".join("\n\n" + f.resolve(doc).text for f in item.footnotes)))
+                                         + "".join("\n\n" + f.resolve(doc).text for f in item.footnotes),
+                                         f"Docling's table {number} (page {page_no})"))
                 except Exception:
                     pass
         elif d_cols:
@@ -222,7 +223,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             covered.setdefault(page_no, []).append(rb)
             replacements.append((key, (t["title"] + "\n\n" if t["title"] else "")
                                  + table_to_markdown(t["columns"], t["rows"])
-                                 + "".join("\n\n" + n for n in t["notes"])))
+                                 + "".join("\n\n" + n for n in t["notes"]),
+                                 f"the table read from text on page {page_no}"))
             t.update(source="pdf-text", note="laid out as a table but not read as one by Docling", page=page_no,
                      pageEnd=page_no, top=rb.y0, caption=t["title"], mergedParts=1, itemId=None, followsId=None)
             pieces.append(t)
