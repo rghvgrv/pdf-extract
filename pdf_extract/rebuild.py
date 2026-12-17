@@ -17,6 +17,15 @@ DIFF_ZOOM = 1.5        # render scale of the difference pictures
 INK = 200              # grey level below which a pixel is ink
 LIST_MAX = 50          # words listed per page and kind
 FIELD_RE = re.compile(r"RECOVEREDTABLE\d+X")     # placeholders put in the document for recovered tables
+# The built-in Helvetica has only Latin-1 (no ₹, € or ≥): text it cannot draw uses the first of
+# these system fonts that exists.
+UNICODE_FONTS = [r"C:\Windows\Fonts\arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                 "/Library/Fonts/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]
+UNI = next(({"fontname": "uni", "fontfile": f} for f in UNICODE_FONTS if Path(f).is_file()), {"fontname": "helv"})
+
+
+def _font(text):
+    return {"fontname": "helv"} if all(ord(c) < 256 for c in text) else UNI
 
 
 def text_items(doc, pdf):
@@ -49,16 +58,17 @@ def text_items(doc, pdf):
 def _fit(page, rect, text, size):
     """Text in the box at its size, smaller until it fits (never invisible)."""
     size = size or max(4.0, min(12.0, rect.height * 0.8))
+    font = _font(text)
     while size > 2:
         # a text box is as tight as its glyphs: room below for line spacing; a little more width
         # only when the text does not fit as wide as the original (another font)
         for wider in (0, 0.25):
             room = pymupdf.Rect(rect.x0, rect.y0, min(page.rect.x1 - 2, max(rect.x1, rect.x1 + wider * rect.width)),
                                 rect.y1 + size)
-            if page.insert_textbox(room, text, fontsize=size, fontname="helv") >= 0:
+            if page.insert_textbox(room, text, fontsize=size, **font) >= 0:
                 return
         size *= 0.85
-    page.insert_text((rect.x0, rect.y1 - 1), text, fontsize=2, fontname="helv")
+    page.insert_text((rect.x0, rect.y1 - 1), text, fontsize=2, **font)
 
 
 def _split(text, parts):
@@ -145,6 +155,7 @@ def rebuild_pdf(src, out_dir):
                 page(im["page"]).insert_image(pymupdf.Rect(im["bbox"]), filename=str(f), keep_proportion=False)
             except Exception:
                 pass                                # an image format PyMuPDF can't place
+    new.subset_fonts()                      # keep only the glyphs used, not the whole font file
     new.save(out_dir / "rebuilt.pdf", garbage=3, deflate=True)
     new.close()
     return out_dir / "rebuilt.pdf"
