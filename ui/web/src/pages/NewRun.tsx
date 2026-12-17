@@ -84,7 +84,7 @@ export default function NewRun() {
   // one request per file, so a 422 lands on its own file. Not enough memory: a lighter preset that
   // fits is taken without asking; only when none fits is the question put
   async function submit(list: Picked[], body: { preset: string; overrides: object; force: boolean },
-    created: string[] = [], notice = "") {
+    created: string[] = [], notice = "", reused = new Set<string>()) {
     setBusy(true);
     setConflict(null);
     for (let i = 0; i < list.length; i++) {
@@ -92,13 +92,14 @@ export default function NewRun() {
       try {
         const jobs = await api.submit(p.file, body);
         created.push(jobs[0].id);
+        if (jobs[0].duplicate_of) reused.add(jobs[0].id);
         setFiles((old) => old.filter((x) => x.file !== p.file));
       } catch (e) {
         const d = e instanceof ApiError ? e.detail : null;
         if (e instanceof ApiError && e.status === 409 && d?.suggested_preset && !Object.keys(d.suggested_overrides || {}).length
             && d.suggested_preset !== body.preset) {
           notice = `Not enough free memory for ${presetName(body.preset)}: ${presetName(d.suggested_preset)} was used.`;
-          return submit(list.slice(i), { ...body, preset: d.suggested_preset, overrides: {} }, created, notice);
+          return submit(list.slice(i), { ...body, preset: d.suggested_preset, overrides: {} }, created, notice, reused);
         }
         if (e instanceof ApiError && (e.status === 409 || e.status === 507)) {
           setConflict({ status: e.status, detail: d, rest: list.slice(i), created });
@@ -110,7 +111,7 @@ export default function NewRun() {
       }
     }
     setBusy(false);
-    if (created.length) navigate(`/jobs/${created[0]}`, { state: { notice } });
+    if (created.length) navigate(`/jobs/${created[0]}`, { state: { notice, reused: reused.has(created[0]) } });
   }
 
   const ready = files.filter((f) => !f.error);

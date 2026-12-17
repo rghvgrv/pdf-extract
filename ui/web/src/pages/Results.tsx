@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, Job } from "../api";
@@ -43,6 +43,7 @@ const firstPage = (pages: string) => parseInt(String(pages), 10) || 1;
 
 export default function Results() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const [job, setJob] = useState<Job | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [files, setFiles] = useState<string[] | null>(null);
@@ -106,6 +107,8 @@ export default function Results() {
         <div className="row">
           {doc && <Link className="button" to={`/jobs/${id}/quality`}>How good is it?</Link>}
           {doc && <ExportMenu id={id} doc={doc} />}
+          {job.status === "done" && <button type="button" title="Extract this PDF again, with the same settings"
+            onClick={async () => navigate(`/jobs/${(await api.retry(id)).id}`)}>Run again</button>}
         </div>
       </header>
       <div className="split" ref={split}>

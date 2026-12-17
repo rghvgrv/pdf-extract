@@ -103,6 +103,7 @@ A local web app on top of the same pipeline: upload PDFs, follow each run live, 
 6. **Rebuild:** each run draws `rebuilt.pdf` from the extracted data alone (text at its place and size, tables on their columns, form fields, pictures) and compares it with the original page by page. The tab shows the score per page (words of the original found in place; watermark words left out), the rebuilt pages, **Show differences** (red: only in the original, blue: only in the rebuilt page) and **Download rebuilt.pdf**. A low score points at a page worth checking.
 7. **How good is it?** (the Quality page): headline numbers, confidence counts and per-page bars, and **Download report** as one HTML file that opens offline.
 8. **History** lists earlier runs; Delete removes a run and its files.
+9. **Run again:** uploading a PDF already extracted with the same settings shows that result (while its output folder is still there) with a note and a **Run again** button; every finished run has **Run again** too, to extract it fresh, for example after an update.
 
  job and its files.
 

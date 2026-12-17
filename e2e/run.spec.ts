@@ -78,6 +78,24 @@ test("Download zip holds document.md", async ({ page }) => {
   expect(fs.readFileSync(file!).includes("document.md")).toBeTruthy();
 });
 
+test("The same PDF again: the earlier result is shown with Run again, which runs it fresh", async ({ page }) => {
+  test.setTimeout(15 * 60_000);
+  await startRun(page, [SAMPLE]);
+  await expect(page).toHaveURL(new RegExp(`/jobs/${sampleJob}$`));          // the finished job, not a new one
+  const notice = page.getByTestId("reused-notice");
+  await expect(notice).toContainText("This PDF was already processed with these settings on");
+  await notice.getByRole("button", { name: "Run again" }).click();
+  await expect(page).not.toHaveURL(new RegExp(sampleJob));
+  await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
+  await expect(page.getByTestId("reused-notice")).toHaveCount(0);
+  await expect(page.getByTestId("job-status")).toHaveText("Done", { timeout: 15 * 60_000 });
+  await expect(page.getByTestId("tiles-tables")).toContainText("29");
+  // every finished run has Run again, on its run page and its results page
+  await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
+  await page.goto(`/jobs/${sampleJob}/results`);
+  await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
+});
+
 test("Cancel from the UI, then Retry", async ({ page, request }) => {
   await startRun(page, [EMBEDDED]);
   await expect(page.getByTestId("job-status")).toHaveText("Running", { timeout: 60_000 });
