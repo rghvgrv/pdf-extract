@@ -61,10 +61,26 @@ def clean_docling_text(doc, restore):
     return changed
 
 
+AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}\b")
+
+
+def page_like(items):
+    """Do the numbers that differ between these (page, text) lines count pages?
+    Each such number is its page's number plus the same offset on every line
+    ("Report | 12" on page 1, "Report | 13" on page 2); numbers that do not
+    differ ("of 10", "2024") are fine. Amounts that differ freely ("Closing
+    balance 1,234" / "2,050.10") are each page's own text."""
+    nums = [(p, [int(x) for x in re.findall(r"\d+", t)]) for p, t in items]
+    return all(len({ns[k] for _, ns in nums}) == 1 or len({ns[k] - p for p, ns in nums}) == 1
+               for k in range(len(nums[0][1])))
+
+
 def headers_and_footers(doc, n_pages):
     """Running headers, footers and page numbers out of the body: the ones
     Docling labelled, plus text it left in the body that repeats in the top
-    or bottom band of many pages (numbers ignored, so "Page 3" = "Page 4").
+    or bottom band of many pages. Numbers may differ only as page numbers do
+    ("Page 3" = "Page 4", page_like); a line with other changing numbers or an
+    amount on one page is kept as text, also when Docling labelled it.
     Returns ({pageHeaders, pageFooters}, {page: [Rect]})."""
     found = {"pageHeaders": {}, "pageFooters": {}}
     rects = {}
@@ -78,15 +94,28 @@ def headers_and_footers(doc, n_pages):
             key, {"text": item.text.strip(), "pages": set(), "source": source})
         e["pages"].add(page_no)
 
+    # Docling's own headers and footers, except a line whose numbers differ from page to page
+    # without counting pages ("Closing balance 1,234.00" at the foot of each page of a bank
+    # statement), or an amount on one page only: that is the page's own text and goes back
+    docling = []
     for item, _ in walk(doc, layers={ContentLayer.FURNITURE}):
         if isinstance(item, TextItem) and (item.text or "").strip():
             page_no, rect = item_rect(item, doc)
-            top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
-            kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
-                (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
-            record(kind, item, "docling")
+            docling.append((re.sub(r"\d+", "#", normalize_text(item.text)), page_no, rect, item))
+    lines_of = {}
+    for key, page_no, _, item in docling:
+        lines_of.setdefault(key, []).append((page_no, normalize_text(item.text)))
+    for key, page_no, rect, item in docling:
+        lines = lines_of[key]
+        if (len(lines) >= 2 and not page_like(lines)) or (len(lines) == 1 and AMOUNT_RE.search(item.text)):
+            item.content_layer = ContentLayer.BODY
+            continue
+        top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
+        kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
+            (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
+        record(kind, item, "docling")
 
-    band_items, pages_of = [], {}
+    band_items, pages_of, texts_of = [], {}, {}
     for item, _ in walk(doc, traverse_pictures=False):
         if not isinstance(item, TextItem) or not (item.text or "").strip() or len(item.text) > 200:
             continue
@@ -105,11 +134,13 @@ def headers_and_footers(doc, n_pages):
             text = normalize_text(item.text)
             key = (zone, text if heading else re.sub(r"\d+", "#", text))
             band_items.append((key, item))
+            texts_of.setdefault(key, []).append((page_no, text))
             pages_of.setdefault(key, set()).add(page_no)
     need = max(2, math.ceil(n_pages * HEADER_REPEAT_SHARE))
     moved = 0
     for key, item in band_items:
-        if (n_pages >= 2 and len(pages_of[key]) >= need) or PAGE_NUMBER_RE.match(item.text):
+        if (n_pages >= 2 and len(pages_of[key]) >= need and page_like(texts_of[key])) \
+                or PAGE_NUMBER_RE.match(item.text):
             item.content_layer = ContentLayer.FURNITURE
             record(key[0], item, "repeated in the page margin")
             moved += 1

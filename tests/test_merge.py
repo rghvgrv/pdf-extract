@@ -1,10 +1,15 @@
 """A borderless table going on over the page is one table, also when a column is empty on the
-second page or the second page repeats the header."""
+second page or the second page repeats the header; and a line at the foot of every page whose
+numbers are not page numbers is text, not a running footer."""
 import json
 from pathlib import Path
 
 import pymupdf
 import pytest
+from docling_core.types.doc import (BoundingBox, ContentLayer, CoordOrigin, DocItemLabel, DoclingDocument,
+                                    ProvenanceItem, Size)
+
+from pdf_extract.cleanup import headers_and_footers
 
 from pdf_extract.config import Settings
 from pdf_extract.models import Models
@@ -66,4 +71,35 @@ def test_table_over_two_pages_is_one(models, tmp_path, repeat_header):
     # document.md shows page 2's part with the same 4 columns
     md = (out / "document.md").read_text(encoding="utf-8")
     assert "| Gadget A | 30 | 7.25 |  |" in md
+    # each page's own closing balance stays in the text; "Page n of 2" is a running header
+    assert "Closing balance 1,237.00" in md and "Closing balance 1,474.00" in md
+    assert "Page 1 of 2" not in md
 
+
+def test_offset_page_numbers_are_a_footer_amounts_are_not():
+    """Lines in the foot band of every page, as Docling's body text and as its own footer
+    labels: pages printed 12, 13, 14 (or 41, 42, 43) and "Page n of 3" are running footers; an
+    exact repeat too; amounts that differ from page to page are each page's own text."""
+    doc = DoclingDocument(name="excerpt")
+    lines = {"Annual Report | {}": lambda n: 11 + n, "Page {} of 3": lambda n: n, "Confidential": None,
+             "Closing balance {}": lambda n: ["1,234.00", "2,050.10", "3,117.45"][n - 1]}
+    for n in (1, 2, 3):
+        doc.add_page(page_no=n, size=Size(width=595, height=842))
+        doc.add_text(label=DocItemLabel.TEXT, text=f"Body text of page {n}.",
+                     prov=ProvenanceItem(page_no=n, charspan=(0, 10),
+                                         bbox=BoundingBox(l=72, t=100, r=300, b=112, coord_origin=CoordOrigin.TOPLEFT)))
+        for i, (text, value) in enumerate(lines.items()):
+            text = text.format(value(n)) if value else text
+            doc.add_text(label=DocItemLabel.TEXT, text=text, prov=ProvenanceItem(
+                page_no=n, charspan=(0, len(text)),
+                bbox=BoundingBox(l=72, t=770 + 14 * i, r=300, b=780 + 14 * i, coord_origin=CoordOrigin.TOPLEFT)))
+        # the same, as Docling's own footer labels
+        for i, text in enumerate([f"Statement total {['10.00', '25.50', '7.75'][n - 1]}", f"Folio {40 + n}"]):
+            doc.add_text(label=DocItemLabel.PAGE_FOOTER, text=text, content_layer=ContentLayer.FURNITURE,
+                         prov=ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
+                             l=320, t=770 + 14 * i, r=500, b=780 + 14 * i, coord_origin=CoordOrigin.TOPLEFT)))
+    headers_and_footers(doc, 3)
+    body = sorted(it.text for it in doc.texts if it.content_layer == ContentLayer.BODY)
+    assert body == sorted(x for n in (1, 2, 3) for x in (
+        f"Body text of page {n}.", f"Closing balance {lines['Closing balance {}'](n)}",
+        f"Statement total {['10.00', '25.50', '7.75'][n - 1]}"))
