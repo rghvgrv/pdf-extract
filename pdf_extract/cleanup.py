@@ -199,6 +199,84 @@ def headers_and_footers(doc, n_pages):
     return result, rects, moved
 
 
+def column_order(doc):
+    """Docling can read a two-column page down the whole left column, past a heading
+    across both columns, then the right one. On a page that has two columns of
+    prose (items on both sides of a gap near the middle that no narrow item
+    crosses, each side with a paragraph), the top-level body items are put in
+    reading order: the page cut into bands at the items across the gap (titles,
+    headings, wide tables and pictures); in each band the left column top to
+    bottom, then the right one. A list or other group moves as a whole. Other
+    pages are left as they are. Returns the pages reordered."""
+    children = list(doc.body.children)
+    nodes = {}                                    # page -> [(slot, node, rect, chars)]
+    for slot, ref in enumerate(children):
+        node = ref.resolve(doc)
+        if getattr(node, "content_layer", ContentLayer.BODY) != ContentLayer.BODY:
+            continue
+        parts = [(it, *item_rect(it, doc)) for it, _ in doc.iterate_items(root=node, traverse_pictures=False)]
+        parts = [(it, p, r) for it, p, r in parts if r is not None]
+        if not parts:
+            continue
+        page = parts[0][1]
+        rect = pymupdf.Rect(parts[0][2])
+        for _, p, r in parts[1:]:
+            if p == page:
+                rect |= r
+        chars = sum(len(getattr(it, "text", "") or "") for it, p, _ in parts if p == page)
+        nodes.setdefault(page, []).append((slot, node, rect, chars, max(
+            len(getattr(it, "text", "") or "") for it, _, _ in parts)))
+    done = []
+    for page, on in nodes.items():
+        width = doc.pages[page].size.width
+        reach, gaps = None, []
+        # the gap between the columns, from the narrow items that are not headings (a centred
+        # title over both columns crosses it, in a band of its own)
+        for r in sorted((r for _, node, r, _, _ in on if r.width < 0.55 * width and getattr(node, "label", None)
+                         not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)), key=lambda r: r.x0):
+            if reach is not None and r.x0 > reach + 4:
+                gaps.append((r.x0 - reach, (reach + r.x0) / 2))
+            reach = r.x1 if reach is None else max(reach, r.x1)
+        gaps = [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
+        if not gaps:
+            continue
+        g = max(gaps)[1]
+        left = [n for n in on if n[2].x1 <= g]
+        right = [n for n in on if n[2].x0 >= g]
+        if any(sum(n[3] for n in side) < 200 or max(n[4] for n in side) < 80 for side in (left, right) if side) \
+                or not left or not right:
+            continue                              # no two columns of prose: not a column layout
+        # a heading over both columns, also when it is short: starts at the left column's edge,
+        # with nothing beside it in the right column but right-column items above and below it
+        x_left = min(n[2].x0 for n in left)
+
+        def heads_band(n):
+            r = n[2]
+            return getattr(n[1], "label", None) in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE) \
+                and abs(r.x0 - x_left) <= 3 and not any(m[2].y0 < r.y1 and m[2].y1 > r.y0 for m in right) \
+                and any(m[2].y1 <= r.y0 for m in right) and any(m[2].y0 >= r.y1 for m in right)
+        across = sorted((n for n in on if n[2].x0 < g < n[2].x1 or (n in left and heads_band(n))),
+                        key=lambda n: n[2].y0)
+        left = [n for n in left if n not in across]
+        order, top = [], float("-inf")
+        for cut in across + [None]:
+            bottom = cut[2].y0 if cut else float("inf")
+            for side in (left, right):
+                order += sorted((n for n in side if top <= n[2].y0 < bottom), key=lambda n: n[2].y0)
+            if cut:
+                order.append(cut)
+                top = cut[2].y0
+        slots = sorted(n[0] for n in on)
+        if [n[0] for n in order] == slots:
+            continue
+        for slot, n in zip(slots, order):
+            children[slot] = n[1].get_ref()
+        done.append(page)
+    if done:
+        doc.body.children = children
+    return sorted(done)
+
+
 def join_split_paragraphs(doc, compounds):
     """A paragraph cut by a column or page break comes out as two items: the
     first ends without . ! ? : ; and the next starts in lower case. They are
