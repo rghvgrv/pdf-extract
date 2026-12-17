@@ -178,8 +178,8 @@ def write_notes(table):
     section = (f"## Preflight\n\nRun {datetime.now():%Y-%m-%d %H:%M} by `tools/preflight.py` "
                f"on {platform.platform()}.\n\n{table}\n")
     text = NOTES.read_text(encoding="utf-8") if NOTES.exists() else "# UI build notes\n\n"
-    # replace an earlier Preflight section, up to the next "## " heading
-    text, n = re.subn(r"## Preflight\n.*?(?=^## |\Z)", lambda _: section + "\n", text,
+    # replace an earlier Preflight table, up to the next heading of any level (notes under it stay)
+    text, n = re.subn(r"## Preflight\n.*?(?=^#{2,} |\Z)", lambda _: section + "\n", text,
                       flags=re.S | re.M)
     if not n:
         text = text.rstrip() + "\n\n" + section

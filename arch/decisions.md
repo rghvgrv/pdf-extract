@@ -19,7 +19,7 @@ flowchart TD
 
     Q2{Layout + reading order +<br/>table locations, open licence?} --> L1[Docling: MIT, layout model,<br/>TableFormer, reading order,<br/>picture classifier, runs on CPU]
     Q2 -.-> L2[Marker: GPL-3 code,<br/>model weights restricted for commercial use]
-    Q2 -.-> L3[MinerU: AGPL-3]
+    Q2 -.-> L3[MinerU: AGPL-3 until 2026,<br/>now a second engine in the UI, see below]
     Q2 -.-> L4[Unstructured hi_res:<br/>heavier, weaker tables]
     Q2 -.-> L5[Nougat: academic papers only,<br/>slow, can hallucinate]
 
@@ -62,7 +62,7 @@ Solid arrows: chosen. Dotted arrows: considered and rejected.
 |---|---|---|---|---|---|
 | **Docling** | MIT | TableFormer boxes and cells | yes, multi-column | yes | **chosen** |
 | Marker | GPL-3 code, restricted weights | good | yes | yes, slow on CPU | licence |
-| MinerU | AGPL-3 | good | yes | GPU preferred | licence, weight |
+| MinerU | AGPL-3 then; now Apache-2.0 + conditions | good | yes | 4.x basic tier on CPU | rejected for the CLI; **second engine in the local UI** (below) |
 | Unstructured (hi_res) | Apache-2.0 | basic | basic | yes, heavy | table quality |
 | PyMuPDF4LLM | AGPL-3 | basic | basic | yes, fast | no layout model |
 | Cloud document AI | commercial | good | yes | no | breaks R2 |
@@ -119,6 +119,24 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **PaddleOCR with oneDNN off** (`PADDLE_ONEDNN = False`) | PaddlePaddle 3.x's new executor fails with oneDNN on CPU (`ConvertPirAttribute2RuntimeAttribute not support`) | Slower OCR on CPU; turn on with a Paddle build where it works |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 
+## MinerU as a second engine (UI, M4)
+
+MinerU was rejected for the pipeline for two reasons: the AGPL-3 licence and its preference for a GPU. Both have changed.
+
+- **Licence.** MinerU 4.x uses the MinerU Open Source License, checked in the installed package (`mineru-4.4.6.dist-info/licenses/LICENSE.md`). It is Apache License 2.0 with two added conditions:
+  - A separate commercial licence is needed above 100 million monthly active users or USD 20 million monthly revenue.
+  - An online service for third parties that is based on MinerU must state, in its interface or public documentation, that MinerU is used.
+
+  Neither condition applies to this local tool. A breach of either ends the licence automatically.
+- **CPU.** The 4.x `basic` tier runs small ONNX models on CPU and needs about 2 GB of RAM. On the reference laptop it parsed `sample-tables.pdf` (11 pages, 29 tables) in about 40 s.
+
+**How it is included, and what does not change:**
+- MinerU runs only from the local UI (`python -m ui`), as an engine chosen per job: Docling, MinerU or Both. The command-line pipeline and Docling's output do not change.
+- MinerU lives in its own environment (`.mineru`, Python 3.12) and is called as a separate program (`mineru-kit parse -f zip`). Its model runtimes therefore never touch the Docling and PaddleOCR dependencies.
+- Rule 5 still holds. The UI never passes `--remote`, and it sets `MINERU_TELEMETRY_DISABLED=1` and `MINERU_UPDATE_CHECK_ENABLED=false` (no PyPI version check).
+- MinerU's table values come from its models, not from the PDF's text layer, so they do not meet R1 (values from the PDF itself). The UI labels them "values read by MinerU models". For Both jobs it compares the two engines' tables, and it calls only the text-layer check a verification. Agreement between the engines is not proof.
+- Version in use: MinerU 4.4.6 (pinned in the README and `ui/NOTES.md`; written into every MinerU `document.json`).
+
 ## Licence note
 
-PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), PaddleOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction.
+PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), PaddleOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction. MinerU (optional UI engine) is Apache-2.0 with the two conditions above.

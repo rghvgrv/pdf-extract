@@ -24,3 +24,4 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+markers = ["mineru: needs MinerU installed in .mineru (8.1); skipped when it is missing"]

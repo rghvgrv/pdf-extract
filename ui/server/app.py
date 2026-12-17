@@ -95,8 +95,8 @@ def create_app(data_dir=None, output_root=None):
     # ------------------------------------------------------------ setup and memory
 
     @app.get("/api/setup")
-    def setup():
-        return setup_check.setup_report(state["hardware"])
+    def setup(recheck: bool = False):
+        return setup_check.setup_report(state["hardware"], recheck)
 
     @app.get("/api/memory")
     def memory_state():
@@ -160,21 +160,36 @@ def create_app(data_dir=None, output_root=None):
             req = JobRequest(**json.loads(settings or "{}"))
         except Exception as ex:
             raise HTTPException(422, f"settings: {ex}")
+        hooks = os.environ.get(TEST_HOOKS) == "1"
+        if req.engine not in ("docling", "mineru", "both"):
+            raise HTTPException(422, f"engine must be docling, mineru or both, not '{req.engine}'")
         if req.engine != "docling":
-            raise HTTPException(422, f"engine '{req.engine}' is not available yet (MinerU is added in M4)")
+            if req.mineru_tier not in config.MINERU_TIERS:
+                raise HTTPException(422, f"mineru_tier must be one of {', '.join(config.MINERU_TIERS)}")
+            mineru = setup_check.mineru_status()
+            fake = hooks and req.test_mineru_cmd
+            if not mineru["installed"] and not fake:
+                raise HTTPException(422, "MinerU is not installed. Install it with: "
+                                         + " && ".join(config.MINERU_INSTALL))
+            if req.mineru_tier in mineru["models_ok"] and not mineru["models_ok"][req.mineru_tier] and not fake:
+                raise HTTPException(422, f"MinerU models for the {req.mineru_tier} tier are missing. Run: "
+                                         f"{config.MINERU_INSTALL[2].replace('basic', req.mineru_tier)}")
         try:
             s, preset = presets.build(req.preset, req.overrides)
         except (ValueError, TypeError) as ex:
             raise HTTPException(422, str(ex))
         s = asdict(s)
+        if req.engine != "docling":
+            s["mineru_tier"] = req.mineru_tier
         uploads = []
         for f in files:
             data = await f.read(int(config.MAX_UPLOAD_MB * 1024 * 1024) + 1)
             pages, scanned = inspect_pdf(f.filename, data)
             uploads.append((f.filename, data, pages, scanned))
         gate(s, max(u[3] for u in uploads), req.engine, req.force, preset)
-        test = {"test_block_s": req.test_block_s, "test_block_step": req.test_block_step} \
-            if req.test_block_s and os.environ.get(TEST_HOOKS) == "1" else None
+        test = {k: v for k, v in (("test_block_s", req.test_block_s), ("test_block_step", req.test_block_step),
+                                  ("test_mineru_cmd", req.test_mineru_cmd)) if v} if hooks else {}
+        test = test if test.get("test_block_s") or test.get("test_mineru_cmd") else None
         out = []
         for name, data, pages, scanned in uploads:
             sha = hashlib.sha256(data).hexdigest()
@@ -224,6 +239,8 @@ def create_app(data_dir=None, output_root=None):
             except ValueError as ex:
                 raise HTTPException(422, str(ex))
             settings = asdict(settings)
+            if "mineru_tier" in job["settings"]:
+                settings["mineru_tier"] = job["settings"]["mineru_tier"]
         else:
             settings, preset = job["settings"], job["preset"]
         source = next((manager.dirs["uploads"] / job_id).glob("*.pdf"), None)
@@ -282,6 +299,16 @@ def create_app(data_dir=None, output_root=None):
             raise HTTPException(404, "no such file")
         return FileResponse(target)
 
+    def compare_path(job):
+        return Path(job["mineru_output_dir"]).parent / "compare.json" if job["mineru_output_dir"] else None
+
+    @app.get("/api/jobs/{job_id}/compare")
+    def compare(job_id: str):
+        path = compare_path(job_or_404(job_id))
+        if path is None or not path.exists():
+            raise HTTPException(404, "no comparison: only Both jobs compare, once both parts have finished")
+        return FileResponse(path, media_type="application/json")
+
     @app.get("/api/jobs/{job_id}/export.zip")
     def export(job_id: str):
         job = job_or_404(job_id)
@@ -296,8 +323,8 @@ def create_app(data_dir=None, output_root=None):
             diag = manager.dirs["diagnostics"] / f"{job_id}.json"
             if diag.exists():
                 z.write(diag, "diagnostics.json")
-            if job["output_dir"] and (Path(job["output_dir"]).parent / "compare.json").exists():
-                z.write(Path(job["output_dir"]).parent / "compare.json", "compare.json")
+            if compare_path(job) and compare_path(job).exists():
+                z.write(compare_path(job), "compare.json")
         tmp.close()
         return FileResponse(tmp.name, media_type="application/zip", filename=f"{Path(job['filename']).stem}.zip",
                             background=BackgroundTask(os.unlink, tmp.name))

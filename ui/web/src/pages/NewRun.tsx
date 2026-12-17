@@ -33,11 +33,14 @@ export default function NewRun() {
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [drag, setDrag] = useState(false);
+  const [engine, setEngine] = useState("docling");
+  const [tier, setTier] = useState<string | null>(null);
 
-  const recheck = async () => {
+  const recheck = async (again = false) => {
     setChecking(true);
     try {
-      const s = await api.setup();
+      const s = await api.setup(again);
+      setTier((t) => t ?? s.recommended.mineru_tier);
       setSetup(s);
       setSetupError("");
       setPreset((p) => p ?? s.recommended.preset);
@@ -85,7 +88,7 @@ export default function NewRun() {
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       try {
-        const jobs = await api.submit(p.file, { engine: "docling", ...body });
+        const jobs = await api.submit(p.file, { engine, mineru_tier: tier ?? "basic", ...body });
         created.push(jobs[0].id);
         setFiles((old) => old.filter((x) => x.file !== p.file));
       } catch (e) {
@@ -110,7 +113,7 @@ export default function NewRun() {
       <section className="panel" aria-label="Setup">
         <div className="panel-head">
           <h2>This machine</h2>
-          <button type="button" onClick={recheck} disabled={checking}>{checking ? "Checking…" : "Recheck"}</button>
+          <button type="button" onClick={() => recheck(true)} disabled={checking}>{checking ? "Checking…" : "Recheck"}</button>
         </div>
         {setupError && <p className="error">Setup check failed: {setupError}</p>}
         {!setup && !setupError && <p className="muted">Checking the machine…</p>}
@@ -144,6 +147,9 @@ export default function NewRun() {
 
       <section className="panel" aria-label="Settings">
         <h2>Settings {custom && <span className="badge">Custom</span>}</h2>
+        <EngineChoice setup={setup} engine={engine} setEngine={setEngine} tier={tier ?? "basic"} setTier={setTier}
+          avail={typeof avail === "number" ? avail : null} />
+        {engine === "mineru" && <p className="muted small">Presets apply to the Docling part; this run has none.</p>}
         <div className="presets" role="radiogroup" aria-label="Preset">
           {presets && ["fast", "standard", "full"].map((name) => {
             const blocked = needs(name, setup);
@@ -267,5 +273,54 @@ function MemoryDialog({ conflict, preset, onClose, onSuggested, onForce }: {
         that it comes from measured memory. <strong>Start anyway</strong> is usually fine: a run that gets short of
         memory stops at the next stage and keeps the files it has written.</p>
     </Dialog>
+  );
+}
+
+const TIERS: [string, string][] = [["flash", "Flash: PDF text only, no models"],
+  ["basic", "Basic: small models for OCR, formulas, tables (2 GB)"],
+  ["standard", "Standard: basic + a 1.2B document model (8 GB, slow on CPU)"],
+  ["advanced", "Advanced: standard with more compute (8 GB, slow on CPU)"]];
+
+function EngineChoice({ setup, engine, setEngine, tier, setTier, avail }: {
+  setup: Setup | null; engine: string; setEngine: (e: string) => void; tier: string; setTier: (t: string) => void;
+  avail: number | null;
+}) {
+  const m = setup?.mineru;
+  const ready = !!m?.installed;
+  const tierOff = (t: string) => {
+    const models = t === "flash" ? true : m?.models_ok?.[t === "advanced" ? "standard" : t];
+    if (!models) return "models missing";
+    if ((t === "standard" || t === "advanced") && avail !== null && avail < 8) return "needs 8 GB free";
+    return "";
+  };
+  return (
+    <div className="engine">
+      <div className="row" role="radiogroup" aria-label="Engine">
+        <strong>Engine</strong>
+        {[["docling", "Docling"], ["mineru", "MinerU"], ["both", "Both (compare)"]].map(([v, label]) => (
+          <label key={v} className={!ready && v !== "docling" ? "disabled" : ""}>
+            <input type="radio" name="engine" value={v} checked={engine === v} disabled={!ready && v !== "docling"}
+              onChange={() => setEngine(v)} /> {label}
+          </label>
+        ))}
+        {ready && (
+          <label>MinerU tier{" "}
+            <select value={tier} onChange={(e) => setTier(e.target.value)} disabled={engine === "docling"}
+              aria-label="MinerU tier">
+              {TIERS.map(([v, text]) => <option key={v} value={v} disabled={!!tierOff(v)}>
+                {text}{tierOff(v) ? ` · ${tierOff(v)}` : ""}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {m && !ready && (
+        <div className="warn small" data-testid="mineru-install">
+          <p>MinerU is not installed, so only Docling can be used. To add it:</p>
+          {m.install_commands.map((c) => <p key={c}><Command text={c} /></p>)}
+        </div>
+      )}
+      {ready && <p className="muted small">MinerU {m!.version}. Its table values are read by its own models;
+        Docling's come from the PDF's text layer.</p>}
+    </div>
   );
 }

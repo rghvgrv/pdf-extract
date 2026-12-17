@@ -2,22 +2,25 @@
 
 ## Preflight
 
-Run 2026-12-16 22:10 by `tools/preflight.py` on Windows-10-10.0.26300-SP0.
+Run 2026-12-17 00:51 by `tools/preflight.py` on Windows-10-10.0.26300-SP0.
 
 | # | Check | Result | Found | Fix |
 | --- | --- | --- | --- | --- |
 | 1 | Python | PASS | python 3.10.11 64bit; uv run python 3.10.11 64-bit | - |
-| 2 | uv | PASS | uv 0.13.14 (4cfccfead 2026-12-10 x86_64-pc-windows-msvc); uv lock --check: Resolved 213 packages in 4ms | - |
-| 3 | Project environment | PASS | exit 0: Checked 145 packages in 14ms | - |
+| 2 | uv | PASS | uv 0.13.14 (4cfccfead 2026-12-10 x86_64-pc-windows-msvc); uv lock --check: Resolved 224 packages in 6ms | - |
+| 3 | Project environment | PASS | exit 0: Checked 152 packages in 21ms | - |
 | 4 | Baseline tests | PASS | exit 0: all checks passed | - |
 | 5 | Ollama installed | PASS | ollama version is 0.40.22 | - |
 | 6 | Ollama running | PASS | answered, 3 models | - |
 | 7 | Models | PASS | found: qwen2.5:7b, qwen2.5vl:7b | - |
 | 8 | Node.js | PASS | node v24.15.0; npm 11.12.1 | - |
-| 9 | Disk | PASS | 232 GB free on D:\ | - |
+| 9 | Disk | PASS | 231 GB free on D:\ | - |
 | 10 | Git | PASS | clean, on `ui-build` | - |
+| 11 | MinerU | PASS | MinerU 4.4.6 | - |
 
-First run (before the fixes): checks 1 to 9 PASS, check 10 FAIL (untracked `IMPLEMENTATION_PLAN.md` and `tools/`, on default branch `main`). Fixed by creating branch `ui-build` and the M0 commit.
+Check 11 ran before M4 (2026-12-17), after MinerU 4.4.6 was installed as in 8.1. Checks 1 to 10 were run again with it, all PASS. The version comes from `mineru-kit version --json`. The plan says `mineru version --json`, but in 4.4.6 `mineru` is the separate agent CLI; `mineru-kit` is the parse CLI.
+
+First run in M0 (before the fixes): checks 1 to 9 PASS, check 10 FAIL (untracked `IMPLEMENTATION_PLAN.md` and `tools/`, on default branch `main`). Fixed by creating branch `ui-build` and the M0 commit.
 
 ### Findings during M0
 
@@ -125,3 +128,44 @@ New metadata: embedded-images-tables 1/1 tables and 1/1 charts with `bbox`; samp
 | Ollama stopped → only Fast selectable | PASS: Playwright test 9 (setup answer rewritten): "not running" shown, the `ollama serve` command with Copy, Fast enabled, Standard and Full disabled |
 | `uv run pytest tests/ui` (backend after the UI additions) | PASS: 28 passed, 1 skipped (MinerU cancel placeholder for M4), 17 min 57 s |
 | `uv run python test_extract_pdfs.py` | PASS: `all checks passed` |
+
+## M4: MinerU as a second engine
+
+MinerU **4.4.6**, installed as in 8.1 into `.mineru` (Python 3.12.16, git-ignored). The basic-tier models live in `%USERPROFILE%\.mineru\models\MinerU-4_models_onnx`, outside the repo; `models verify --tier basic` reports ok. The standard-tier models are not downloaded, so Standard and Advanced are disabled in the tier list ("models missing").
+
+### What differs from the plan, and why
+
+- **CLI.** In 4.4.6, `mineru` is a separate agent CLI; the parse CLI is `mineru-kit`. The UI runs `mineru-kit parse <pdf> -o <raw> --tier <tier> -f zip` and unzips the output. Check 11 and the setup probe use `mineru-kit version --json` and `mineru-kit models verify --tier <tier>`.
+- **Content list.** `middle_json.json` (schema `docvortex.middle` 2.0) is the content list. Boxes are on a 0–1 scale (the adapter also accepts 0–1000) and are converted to PDF points with `extensions.docvortex_layout.pages[].width_pt`.
+- **Tables.** Tables come as HTML with rowspan/colspan and no `<th>`, so the first row is the header (`headerFrom: "first row"`). `<sup>x</sup>` becomes " [x]", as in the Docling pipeline.
+- **Rule 5 (local only).** The UI never passes `--remote`. It sets `MINERU_TELEMETRY_DISABLED=1`, and `MINERU_UPDATE_CHECK_ENABLED=false` (the PyPI version check otherwise runs in interactive terminals). `VIRTUAL_ENV` is removed from MinerU's environment.
+- **Comparison.** A continuation hint needs header or column-type evidence as well as the score, because a score of 0.7 alone joined two unrelated tables. Column x-overlap uses the table extents.
+- **Text kept.** MinerU's text-kept figure is per page: PyMuPDF words found in MinerU's page text. Pages under 95 % are listed in "to check".
+
+### MinerU results log
+
+| PDF | Parse (basic, CPU) | Tables (Docling / MinerU) | MinerU text kept | Comparison |
+| --- | --- | --- | --- | --- |
+| sample-tables.pdf | 38.7 s (UI job) | 29 / 29 | 99.74 % | 29 matched one to one in 0.7 s. The differences are real: MinerU puts section rows where Docling has a "Group" column; MinerU keeps the raw Wingdings U+F0FC/F0FD where Docling has ✓/☒ |
+| table_structures_test.pdf | 45.6 s | 23 / 23 | 96.15 % (page 4: 80.27 %) | 22 matches in 0.9 s, 16 with agreement 1.0. Docling t17 (one table over pages 8–9) = MinerU t16+t17 (split). MinerU orders t20/t21 the other way round; still matched. Uncertain: t15↔t14 (agreement 0.08) and t19↔t19 (0.38). Only Docling: t12 on page 4, the page where MinerU drops 20 % of the words |
+| embedded-images-tables.pdf | not timed | not recorded | not recorded | used only in `test_mineru.py`: a MinerU-only job finishes, and cancel during parse removes the MinerU tree |
+
+Agreement between the engines is not proof that either is correct. The text-layer check is the only one compared with the PDF itself.
+
+### Done when (8)
+
+Run 2026-12-17, one heavy run at a time, free RAM checked before each (9.1 to 9.5 GB). The first attempt at the real MinerU tests was stopped for low system memory; this is the rerun.
+
+| Check | Result |
+| --- | --- |
+| Preflight check 11 | PASS: MinerU 4.4.6; 11/11 PASS |
+| `uv run pytest tests/` with MinerU installed | PASS: 66 passed, 1 failed in 30.6 min. The failure was a white-box test calling `_handle(m)` without the new `src` argument; after fixing the test it passes. 0 skipped |
+| Same with MinerU hidden (`MINERU_BIN` pointed at a missing path) | PASS: the MinerU-related files (`test_mineru`, `test_system_check`, `test_compare`, `test_mineru_adapter`, `test_cancel`) 33 passed, 3 skipped (the real MinerU tests, "MinerU with basic models is not installed") |
+| Docling-only output unchanged | PASS: `extract_pdfs.py Doc --no-llm --no-vision` (run `output/2026-12-17_16-05-23`) IDENTICAL to `baseline/` for all 3 PDFs. Against the post-M1 run, `document.json` (minus `processing`) and `tables/` are byte-identical. `table_structures_test`: 23/23 structurally correct, text retention without page footer 99.98 %; `sample-tables`: 29 tables, 0 charts. `test_extract_pdfs.py`: all checks passed |
+| No MinerU: UI shows the install commands | PASS: `test_without_mineru_setup_shows_install_commands_and_mineru_jobs_are_refused` (422 with the commands) and Playwright "MinerU missing" (commands shown, MinerU and Both disabled, Docling checked) |
+| Real MinerU jobs | PASS: `test_mineru.py` 3/3 (MinerU job on embedded-images-tables; cancel during parse removes the tree; Both on sample-tables 139 s, every table matched or listed) |
+| 5.8 cancel with a fake MinerU | PASS: `test_cancel_kills_mineru_and_its_child` (fake CLI and its child both gone) |
+| Comparison tests (8.6) | PASS: `test_compare.py` 14 + `test_mineru_adapter.py` 3 |
+| Compare screen | PASS: Playwright "Both: the Compare screen…" in 2.3 min (Both job on sample-tables → Done, 29 Docling tables, MinerU tiles; Compare shows "not proof that either is correct"; Open → legend and the text-layer measure) |
+| `arch/decisions.md` | Updated: licence checked in the installed package, why MinerU is now included, rule 5 switches |
+| Version pin | 4.4.6 in the README, here, and the install command (`mineru==4.4.6`) |

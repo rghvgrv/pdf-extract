@@ -1,26 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, clock, Diagnostics, Job, Limits, MemoryState, STAGES, TERMINAL, title } from "../api";
+import { api, clock, Diagnostics, ENGINE_NAME, Job, Limits, MemoryState, MINERU_STAGES, STAGES, TERMINAL, title } from "../api";
 import { Dialog, useInterval } from "../components";
 
 interface Ev { id: number; type: string; ts: number; step?: number; title?: string; seconds?: number;
   result?: string; done?: number; total?: number; unit?: string; message?: string; state?: string;
-  available_gb?: number; job?: Job }
+  available_gb?: number; job?: Job; engine?: string }
 
 type StageState = "waiting" | "running" | "stopping" | "done" | "skipped" | "failed" | "cancelled";
 interface Stage { step: number; name: string; state: StageState; text: string }
 
 const UNIT: Record<string, string> = { pages: "page", tables: "table", pictures: "picture", "LLM calls": "LLM call" };
 
-function stagesOf(events: Ev[], job: Job | null): Stage[] {
-  const st: Stage[] = STAGES.map((name, i) => ({ step: i + 1, name, state: "waiting", text: "waiting" }));
+function stagesOf(events: Ev[], job: Job | null, engine: string): Stage[] {
+  const names = engine === "mineru" ? MINERU_STAGES.slice(0, job?.engine === "both" ? 4 : 3) : STAGES;
+  const st: Stage[] = names.map((name, i) => ({ step: i + 1, name, state: "waiting", text: "waiting" }));
   for (const e of events) {
+    if ((e.engine ?? "docling") !== engine) continue;
     const s = e.step ? st[e.step - 1] : undefined;
     if (!s) continue;
     if (e.type === "step_start") {
       s.state = "running";
       s.text = "running";
-      if (e.title) s.name = e.title.replace(/^\d+\/7\s*/, "");
+      if (e.title) s.name = e.title.replace(/^\d+\/\d+\s*/, "");
     } else if (e.type === "step_end") {
       s.state = "done";
       const result = (e.result || "").split("; ")[0];
@@ -29,7 +31,7 @@ function stagesOf(events: Ev[], job: Job | null): Stage[] {
       s.text = `running · ${UNIT[e.unit || ""] || e.unit} ${e.done} of ${e.total}`;
     }
   }
-  if (job && !job.settings.llm) Object.assign(st[5], { state: "skipped", text: "skipped · LLM off" });
+  if (job && engine === "docling" && !job.settings.llm) Object.assign(st[5], { state: "skipped", text: "skipped · LLM off" });
   const running = st.find((s) => s.state === "running");
   if (running && job) {
     if (job.status === "cancelling") Object.assign(running, { state: "stopping", text: "stopping" });
@@ -107,7 +109,9 @@ export default function Run() {
     if (job && TERMINAL.includes(job.status)) api.diagnostics(id).then(setDiag).catch(() => undefined);
   }, [job?.status, id]);
 
-  const stages = useMemo(() => stagesOf(events, job), [events, job]);
+  const groups = useMemo(() => (job ? (job.engine === "both" ? ["docling", "mineru"] : [job.engine]) : [])
+    .map((engine) => ({ engine, stages: stagesOf(events, job, engine) })), [events, job]);
+  const part = [...events].reverse().find((e) => e.type === "step_start")?.engine ?? (job?.engine === "mineru" ? "mineru" : "docling");
   const issues = events.filter((e) => e.type === "warning" || e.type === "error");
 
   if (error) return <p className="error">{error}</p>;
@@ -115,8 +119,9 @@ export default function Run() {
 
   const cancelling = job.status === "cancelling" || (sent && !TERMINAL.includes(job.status));
   const pct = Math.round((job.status === "done" ? 1 : job.progress ?? 0) * 100);
-  const step = job.current_step ?? (job.status === "done" ? 7 : 0);
-  const inParse = job.status === "running" && (job.current_step ?? 1) === 1;
+  const total = part === "mineru" ? (job.engine === "both" ? 4 : 3) : 7;
+  const step = job.current_step ?? (job.status === "done" ? total : 0);
+  const inParse = job.status === "running" && part === "docling" && (job.current_step ?? 1) === 1;
   const retry = async (preset?: string) => navigate(`/jobs/${(await api.retry(id, preset)).id}`);
 
   return (
@@ -124,7 +129,9 @@ export default function Run() {
       <header className="run-head">
         <div>
           <h1>{job.filename}</h1>
-          <p className="muted">{job.pages ?? "?"} pages · {title(job.engine)} · {title(job.preset)}
+          <p className="muted">{job.pages ?? "?"} pages · {ENGINE_NAME[job.engine] ?? job.engine}
+            {job.engine !== "docling" && ` (MinerU ${job.settings.mineru_tier ?? "basic"})`}
+            {job.engine !== "mineru" && ` · ${title(job.preset)}`}
             {job.forced ? " · started anyway" : ""}</p>
         </div>
         <div className="status-line">
@@ -160,28 +167,36 @@ export default function Run() {
           <div className={`bar ${job.status}`} style={{ width: `${pct}%` }} />
         </div>
         <p aria-live="polite" data-testid="progress-label">
-          {job.status === "queued" ? "Queued" : `Stage ${step} of 7 · ${pct} %`}
+          {job.status === "queued" ? "Queued"
+            : `${job.engine === "both" ? `${ENGINE_NAME[part]} · ` : ""}Stage ${step} of ${total} · ${pct} %`}
           {job.started_at && ` · ${clock(since(job.started_at, active ? null : job.finished_at))} elapsed`}
           {active && job.eta_seconds != null && ` · about ${clock(job.eta_seconds)} left`}
         </p>
       </div>
 
-      <ol className="stages">
-        {stages.map((s) => (
-          <li key={s.step} className={`stage ${s.state}`} data-testid={`stage-${s.step}`}>
-            <span className="dot" aria-hidden />
-            <span className="stage-name">{s.step}. {s.name}</span>
-            <span className="stage-text" title={s.text}>{s.text}</span>
-          </li>
-        ))}
-      </ol>
+      {groups.map((g) => (
+        <section key={g.engine} aria-label={`${ENGINE_NAME[g.engine]} stages`}>
+          {groups.length > 1 && <h2 className="group-title">{ENGINE_NAME[g.engine]}</h2>}
+          <ol className="stages">
+            {g.stages.map((s) => (
+              <li key={s.step} className={`stage ${s.state}`}
+                data-testid={g.engine === "docling" ? `stage-${s.step}` : `mineru-stage-${s.step}`}>
+                <span className="dot" aria-hidden />
+                <span className="stage-name">{s.step}. {s.name}</span>
+                <span className="stage-text" title={s.text}>{s.text}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
 
       {job.status === "done" && job.cancel_requested_at && (
         <p className="notice">The job finished before it could be cancelled.</p>
       )}
       {job.status === "done" && job.summary && (
         <section className="summary" aria-label="Result">
-          <div className="tiles">
+          {job.engine === "both" && <h2 className="group-title">Docling</h2>}
+          {job.engine !== "mineru" && <div className="tiles">
             <Tile label="tables" value={job.summary.tables} testid="tiles-tables" />
             <Tile label="charts" value={job.summary.charts} />
             <Tile label="images" value={job.summary.images} />
@@ -189,9 +204,20 @@ export default function Run() {
             <Tile label="to check" value={job.summary.toCheck} />
             <Tile label="warnings" value={job.summary.issues} />
             <Tile label="time" value={clock(job.summary.timeSeconds)} />
-          </div>
+          </div>}
+          {job.mineru_summary && <>
+            <h2 className="group-title">MinerU {job.mineru_summary.mineruVersion} · {job.mineru_summary.tier}</h2>
+            <div className="tiles">
+              <Tile label="tables" value={job.mineru_summary.tables} testid="mineru-tiles-tables" />
+              <Tile label="images" value={job.mineru_summary.images} />
+              <Tile label="text kept" value={job.mineru_summary.textRetention == null ? "-" : `${job.mineru_summary.textRetention} %`} />
+              <Tile label="pages to check" value={job.mineru_summary.toCheck} />
+              <Tile label="time" value={clock(job.mineru_summary.timeSeconds)} />
+            </div>
+          </>}
           <div className="actions">
             <Link className="button primary" to={`/jobs/${id}/results`}>Open results</Link>
+            {job.engine === "both" && <Link className="button" to={`/jobs/${id}/compare`}>Compare tables</Link>}
             <a className="button" href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
           </div>
         </section>

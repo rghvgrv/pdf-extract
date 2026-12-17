@@ -1,0 +1,882 @@
+{
+  "pages": [
+    {
+      "page_idx": 0,
+      "blocks": [
+        {
+          "type": "doc_title",
+          "bbox": [
+            0.142,
+            0.108,
+            0.544,
+            0.197
+          ],
+          "level": 1,
+          "content": "Design and build accessible PDF tables Sample tables"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.255,
+            0.862,
+            0.321
+          ],
+          "content": "| Column header (TH) | Column header (TH) | Column header (TH) |\n| --- | --- | --- |\n| Row header (TH) | Data cell (TD) | Data cell (TD) |\n| Row header(TH) | Data cell (TD) | Data cell (TD) |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.23,
+                0.224,
+                0.248
+              ],
+              "content": "Table 1"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_0_table_2.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.38,
+            0.862,
+            0.595
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\">Expenditure by function £ million</td><td>2009/10</td><td>2010/11<sup>1</sup></td></tr><tr><td rowspan=\"3\">Policy functions</td><td>Financial</td><td>22.5</td><td>30.57</td></tr><tr><td>Information <sup>2</sup></td><td>10.2</td><td>14.8</td></tr><tr><td>Contingency</td><td>2.6</td><td>1.2</td></tr><tr><td rowspan=\"4\">Remunerated functions</td><td>Agency services <sup>3</sup></td><td>44.7</td><td>35.91</td></tr><tr><td>Payments</td><td>22.41</td><td>19.88</td></tr><tr><td>Banking</td><td>22.90</td><td>44.23</td></tr><tr><td>Other</td><td>12.69</td><td>10.32</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.356,
+                0.767,
+                0.375
+              ],
+              "content": "Table 2: example of footnotes referenced from within a table"
+            }
+          ],
+          "footnotes": [
+            {
+              "bbox": [
+                0.143,
+                0.609,
+                0.5,
+                0.626
+              ],
+              "content": "(1) Provisional total as of publication date."
+            },
+            {
+              "bbox": [
+                0.143,
+                0.625,
+                0.652,
+                0.642
+              ],
+              "content": "(2) Costs associated with on-going information programmes."
+            },
+            {
+              "bbox": [
+                0.143,
+                0.64,
+                0.825,
+                0.658
+              ],
+              "content": "(3) From the management accounts, net of recoveries, including interest charges."
+            }
+          ],
+          "image_source": "images/page_0_table_4.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.274,
+            0.714,
+            0.725,
+            0.845
+          ],
+          "content": "| Main character | Daniel Radcliffe |\n| --- | --- |\n| Sidekick 1 | Rupert Grint |\n| Sidekick 2 | Emma Watson |\n| Lovable ogre | Robbie Coltrane |\n| Professor | Maggie Smith |\n| Headmaster | Richard Harris |",
+          "captions": [
+            {
+              "bbox": [
+                0.323,
+                0.69,
+                0.677,
+                0.709
+              ],
+              "content": "Table 3: \"film credits\" style layout"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_0_table_9.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 1,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.274,
+            0.141,
+            0.725,
+            0.295
+          ],
+          "content": "| Role | Actor |\n| --- | --- |\n| Main character | Daniel Radcliffe |\n| Sidekick 1 | Rupert Grint |\n| Sidekick 2 | Emma Watson |\n| Lovable ogre | Robbie Coltrane |\n| Professor | Maggie Smith |\n| Headmaster | Richard Harris |",
+          "captions": [
+            {
+              "bbox": [
+                0.274,
+                0.118,
+                0.724,
+                0.136
+              ],
+              "content": "Table 4: table 3 with column headers added"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_1_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.38,
+            0.863,
+            0.575
+          ],
+          "content": "<table><tbody><tr><td></td><td>2010</td><td>2009</td><td>2008</td></tr><tr><td colspan=\"4\">Non-current assets</td></tr><tr><td>Property</td><td>345</td><td>445</td><td>222</td></tr><tr><td>Investment</td><td>567</td><td>654</td><td>423</td></tr><tr><td>Intangibles</td><td>423</td><td>123</td><td>453</td></tr><tr><td colspan=\"4\">Current assets</td></tr><tr><td>Trade and other receivables</td><td>435</td><td>634</td><td>231</td></tr><tr><td>Cash and cash equivalents</td><td>524</td><td>123</td><td>482</td></tr><tr><td>Other</td><td>223</td><td>211</td><td>254</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.357,
+                0.684,
+                0.376
+              ],
+              "content": "Table 5: year-end financial statement (£, thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_1_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.651,
+            0.863,
+            0.862
+          ],
+          "content": "<table><tbody><tr><td>Rainfall (inches)</td><td>Americas</td><td>Asia</td><td>Europe</td><td>Africa</td></tr><tr><td colspan=\"5\">2010</td></tr><tr><td>Average</td><td>104</td><td>201</td><td>193</td><td>144</td></tr><tr><td>24 hour high</td><td>15</td><td>26</td><td>27</td><td>18</td></tr><tr><td>12 hour high</td><td>9</td><td>10</td><td>11</td><td>12</td></tr><tr><td colspan=\"5\">2009</td></tr><tr><td>Average</td><td>133</td><td>244</td><td>155</td><td>166</td></tr><tr><td>24 hour high</td><td>27</td><td>28</td><td>29</td><td>20</td></tr><tr><td>12 hour high</td><td>11</td><td>12</td><td>13</td><td>16</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.628,
+                0.701,
+                0.646
+              ],
+              "content": "Table 6: a table with a more serious headings problem"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_1_table_5.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 2,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.119,
+            0.862,
+            0.209
+          ],
+          "content": "| Non-current assets | 2010 | 2009 | 2008 |\n| --- | --- | --- | --- |\n| Property | 345 | 445 | 222 |\n| Investment | 567 | 654 | 423 |\n| Intangibles | 423 | 123 | 453 |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.795,
+                0.114
+              ],
+              "content": "Table 7: year-end statement, non-current assets (£, thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_2_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.268,
+            0.862,
+            0.363
+          ],
+          "content": "| Current assets | 2010 | 2009 | 2008 |\n| --- | --- | --- | --- |\n| Trade and other receivables | 435 | 634 | 231 |\n| Cash and cash equivalents | 524 | 123 | 482 |\n| Other | 223 | 211 | 254 |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.245,
+                0.748,
+                0.263
+              ],
+              "content": "Table 8: year-end statement, current assets (£, thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_2_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.421,
+            0.862,
+            0.51
+          ],
+          "content": "| Rainfall (inches) | Americas | Asia | Europe | Africa |\n| --- | --- | --- | --- | --- |\n| Average | 133 | 244 | 155 | 166 |\n| 24 hour high | 27 | 28 | 29 | 20 |\n| 12 hour high | 11 | 12 | 13 | 16 |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.398,
+                0.505,
+                0.416
+              ],
+              "content": "Table 9: rainfall by continent, 2009"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_2_table_5.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 3,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.141,
+            0.863,
+            0.451
+          ],
+          "content": "<table><tbody><tr><td></td><td colspan=\"2\">2011</td><td colspan=\"2\">2010 restated</td></tr><tr><td>General income</td><td></td><td>250,000</td><td></td><td>200,000</td></tr><tr><td>Increase in value, WIP</td><td></td><td>15,000</td><td></td><td>30,000</td></tr><tr><td></td><td></td><td>265,000</td><td></td><td>230,000</td></tr><tr><td colspan=\"5\">Administrative costs</td></tr><tr><td>Staff costs</td><td>(200,000)</td><td></td><td>(150,000)</td><td></td></tr><tr><td>Early departures</td><td>(10,000)</td><td></td><td>(20,000)</td><td></td></tr><tr><td>Other</td><td>(25,000)</td><td></td><td>(10,000)</td><td></td></tr><tr><td>Depreciation</td><td>(10,000)</td><td></td><td>(10,000)</td><td></td></tr><tr><td colspan=\"5\">Programme costs</td></tr><tr><td>Impairment loss</td><td>(10,000)</td><td></td><td>(5,000)</td><td></td></tr><tr><td>Other</td><td>(5,000)</td><td></td><td>(5,000)</td><td></td></tr><tr><td></td><td>(260,000)</td><td></td><td>(200,000)</td><td></td></tr><tr><td>Surplus</td><td></td><td>5,000</td><td></td><td>30,000</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.855,
+                0.137
+              ],
+              "content": "Table 10: self-contained year-end statement (£, thousands) (multiple layout problems)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_3_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.532,
+            0.863,
+            0.807
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\"></td><td>2011</td><td>2010 restated</td></tr><tr><td rowspan=\"3\">Income</td><td>General income</td><td>250,000</td><td>200,000</td></tr><tr><td>Increase in value</td><td>15,000</td><td>30,000</td></tr><tr><td>Total income</td><td>265,000</td><td>230,000</td></tr><tr><td rowspan=\"4\">Administrative costs</td><td>Staff costs</td><td>(200,000)</td><td>(150,000)</td></tr><tr><td>Early departures</td><td>(10,000)</td><td>(20,000)</td></tr><tr><td>Other operating costs</td><td>(25,000)</td><td>(10,000)</td></tr><tr><td>Depreciation</td><td>(10,000)</td><td>(10,000)</td></tr><tr><td rowspan=\"3\">Programme costs</td><td>Impairment loss</td><td>(10,000)</td><td>(5,000)</td></tr><tr><td>Other</td><td>(5,000)</td><td>(5,000)</td></tr><tr><td>Total costs</td><td>(260,000)</td><td>(200,000)</td></tr><tr><td colspan=\"2\">Surplus</td><td>5,000</td><td>30,000</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.141,
+                0.485,
+                0.855,
+                0.528
+              ],
+              "content": "Table 11: self-contained year-end statement (£, thousands) (multiple problems resolved)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_3_table_3.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 4,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.119,
+            0.862,
+            0.245
+          ],
+          "content": "<table><tbody><tr><td></td><td colspan=\"2\">2008</td><td colspan=\"2\">2009</td></tr><tr><td>Name</td><td>Yes</td><td>No</td><td>Yes</td><td>No</td></tr><tr><td>Bob</td><td>2</td><td>5</td><td>6</td><td>7</td></tr><tr><td>Sue</td><td>3</td><td>8</td><td>4</td><td>7</td></tr><tr><td>Sam</td><td colspan=\"2\">[data relating to both columns in a single cell spanning both]</td><td colspan=\"2\">[data relating to both columns in a single cell spanning both]</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.658,
+                0.113
+              ],
+              "content": "Table 12: merged data cells are not recommended"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_4_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.305,
+            0.862,
+            0.392
+          ],
+          "content": "| Question | Respondent A | Respondent B | Respondent C |\n| --- | --- | --- | --- |\n| Are you a UK citizen? |  |  |  |\n| Are you currently employed? |  |  |  |\n| Do you have a driving licence? |  |  |  |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.28,
+                0.483,
+                0.299
+              ],
+              "content": "Table 13: use of graphic symbols"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_4_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.451,
+            0.862,
+            0.539
+          ],
+          "content": "| Question | Respondent A | Respondent B | Respondent C |\n| --- | --- | --- | --- |\n| Are you a UK citizen? | No | Yes | No |\n| Are you currently employed? | Yes | No | Yes |\n| Do you have a driving licence? | No | No | Yes |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.428,
+                0.549,
+                0.446
+              ],
+              "content": "Table 14: symbols replaced by real text"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_4_table_5.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.621,
+            0.866,
+            0.784
+          ],
+          "content": "|  | 2006 | 2007 | 2008 | 2009 |\n| --- | --- | --- | --- | --- |\n| Economics | A, B | A, C | A, B | A, C |\n| International relations | A, E | A, E | A, B | A, E |\n| Philosophy | A | A | A | A, D |\n| Politics | A, D | A, D | A, D | A |\n| Mathematics | B, C | B | A, E | A, B |\n| English | A, C | A, B | A,B | C |",
+          "captions": [
+            {
+              "bbox": [
+                0.141,
+                0.574,
+                0.829,
+                0.615
+              ],
+              "content": "Table 15: courses offered by Institution X. A = Bachelor of Science, B = Bachelor of Arts, C = Masters, D = Doctorate, E = Diploma"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_4_table_7.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 5,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.134,
+            0.866,
+            0.291
+          ],
+          "content": "|  | 2006 | 2007 | 2008 | 2009 |\n| --- | --- | --- | --- | --- |\n| Economics | No | Yes | Yes | Yes |\n| International relations | No | No | No | No |\n| Philosophy | No | No | No | No |\n| Politics | No | No | No | No |\n| Mathematics | Yes | No | No | No |\n| English | Yes | Yes | Yes | Yes |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.11,
+                0.665,
+                0.128
+              ],
+              "content": "Table 16: Masters courses offered by Institution X"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_5_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.351,
+            0.809,
+            0.59
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\">Accounting item</td><td>2011</td></tr><tr><td rowspan=\"3\">Income</td><td>General income</td><td>200,000</td></tr><tr><td>Increase in value, WIP</td><td>30,000</td></tr><tr><td>Income subtotal</td><td>230,000</td></tr><tr><td rowspan=\"4\">Administrative costs</td><td>Staff</td><td>150,000</td></tr><tr><td>Early departures</td><td>20,000</td></tr><tr><td>Other operating costs</td><td>10,000</td></tr><tr><td>Depreciation</td><td>10,000</td></tr><tr><td rowspan=\"2\">Programme costs</td><td>Impairment loss</td><td>10,000</td></tr><tr><td>Costs subtotal</td><td>200,000</td></tr><tr><td colspan=\"2\">Balance</td><td>30,000</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.327,
+                0.559,
+                0.345
+              ],
+              "content": "Table 17: accounts, 2011 (£, thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_5_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.65,
+            0.809,
+            0.902
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\">Accounting item</td><td>2011</td></tr><tr><td rowspan=\"3\">Income</td><td>General income</td><td>200,000</td></tr><tr><td>Increase in value, WIP</td><td>30,000</td></tr><tr><td>Income subtotal</td><td>230,000</td></tr><tr><td rowspan=\"4\">Administrative costs</td><td>Staff</td><td>(150,000)</td></tr><tr><td>Early departures</td><td>(20,000)</td></tr><tr><td>Other operating costs</td><td>(10,000)</td></tr><tr><td>Depreciation</td><td>(10,000)</td></tr><tr><td rowspan=\"2\">Programme costs</td><td>Impairment loss</td><td>(10,000)</td></tr><tr><td>Costs subtotal</td><td>(200,000)</td></tr><tr><td colspan=\"2\">Balance</td><td>30,000</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.626,
+                0.559,
+                0.644
+              ],
+              "content": "Table 18: accounts, 2011 (£, thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_5_table_5.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 6,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.141,
+            0.704,
+            0.324
+          ],
+          "content": "| Country | 1980 | 1990 | 2000 | 2010 |\n| --- | --- | --- | --- | --- |\n| Afghanistan | 0.78 | 1.48 | 2.16 | 3.33 |\n| Albania | 8.89 | 9.67 | 9.89 | 10.38 |\n| Algeria | 4.74 | 3.33 | 5.50 | 7.24 |\n| Andorra | 4.98 | 5.63 | 9.09 | 10.35 |\n| Angola | - | - | 4.42 | 4.42 |",
+          "captions": [
+            {
+              "bbox": [
+                0.14,
+                0.095,
+                0.691,
+                0.137
+              ],
+              "content": "Table 19: Human Development Index (HDI) trends, 1980 to 2010. Source: Barro-Lee March, 2010"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_6_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.382,
+            0.862,
+            0.598
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\">Expenditure by function £million</td><td>2009/10</td><td>2010/11<sup>1</sup></td></tr><tr><td rowspan=\"3\">Policy functions</td><td>Financial</td><td>22.5</td><td>30.57</td></tr><tr><td>Information<sup>2</sup></td><td>10.2</td><td>14.8</td></tr><tr><td>Contingency</td><td>2.6</td><td>1.2</td></tr><tr><td rowspan=\"4\">Remunerated functions</td><td>Agency services <sup>3</sup></td><td>44.7</td><td>35.91</td></tr><tr><td>Payments</td><td>22.41</td><td>19.88</td></tr><tr><td>Banking</td><td>22.90</td><td>44.23</td></tr><tr><td>Other</td><td>12.69</td><td>10.32</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.359,
+                0.662,
+                0.377
+              ],
+              "content": "Table 20: footnotes referenced from within a table"
+            }
+          ],
+          "footnotes": [
+            {
+              "bbox": [
+                0.142,
+                0.611,
+                0.501,
+                0.629
+              ],
+              "content": "(1) Provisional total as of publication date."
+            },
+            {
+              "bbox": [
+                0.142,
+                0.628,
+                0.652,
+                0.645
+              ],
+              "content": "(2) Costs associated with on-going information programmes."
+            },
+            {
+              "bbox": [
+                0.142,
+                0.643,
+                0.851,
+                0.661
+              ],
+              "content": "(3) From the management accounts, net of recoveries and including interest charges"
+            }
+          ],
+          "image_source": "images/page_6_table_3.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 7,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.119,
+            0.862,
+            0.335
+          ],
+          "content": "<table><tbody><tr><td colspan=\"2\">Expenditure by function £million</td><td>2009/10</td><td>2010/11</td></tr><tr><td rowspan=\"3\">Policy functions</td><td>Financial</td><td>22.5</td><td>30.57</td></tr><tr><td>Information</td><td>10.2</td><td>14.8</td></tr><tr><td>Contingency</td><td>2.6</td><td>1.2</td></tr><tr><td rowspan=\"4\">Remunerated functions</td><td>Agency services</td><td>44.7</td><td>35.91</td></tr><tr><td>Payments</td><td>22.41</td><td>19.88</td></tr><tr><td>Banking</td><td>22.90</td><td>44.23</td></tr><tr><td>Other</td><td>12.69</td><td>10.32</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.782,
+                0.114
+              ],
+              "content": "Table 21: footnotes replaced by additional table summary text"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_7_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.135,
+            0.394,
+            0.863,
+            0.618
+          ],
+          "content": "| Expenditure £m | **Notes**<br>(Notes located on page [n]) | 2010 | 2011 |\n| --- | --- | --- | --- |\n| Information | 1 | 10.2 | 14.8 |\n| Contingency |  | 2.6 | 1.2 |\n| Payments | 3 | 22.41 | 19.88 |\n| Banking services | 4 | 22.90 | 44.23 |\n| Interest |  | 0.23 | 0.10 |\n| Dividends | 23 | 2.5 | 3.68 |\n| Other | 9 | 12.69 | 10.32 |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.37,
+                0.755,
+                0.389
+              ],
+              "content": "Table 22: referencing multiple endnotes from within a table"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_7_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.699,
+            0.862,
+            0.801
+          ],
+          "content": "<table><tbody><tr><td></td><td colspan=\"2\">2008</td><td colspan=\"2\">2009</td></tr><tr><td>Name</td><td>Entered</td><td>Completed</td><td>Entered</td><td>Completed</td></tr><tr><td>Bob</td><td>22</td><td>21</td><td>20</td><td>19</td></tr><tr><td>Sue</td><td>44</td><td>12</td><td>12</td><td>10</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.141,
+                0.653,
+                0.787,
+                0.694
+              ],
+              "content": "Table 23: simulated table created using tabs and containing no structure"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_7_table_5.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 8,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.135,
+            0.118,
+            0.863,
+            0.402
+          ],
+          "content": "<table><tbody><tr><td></td><td>2010</td><td>2009</td><td>2008</td></tr><tr><td colspan=\"4\">Non-current assets</td></tr><tr><td>Buildings</td><td>345</td><td>445</td><td>222</td></tr><tr><td>Investment</td><td>567</td><td>654</td><td>423</td></tr><tr><td>Intangibles</td><td>423</td><td>123</td><td>453</td></tr><tr><td colspan=\"4\">Current assets</td></tr><tr><td>Trade</td><td>435</td><td>634</td><td>231</td></tr><tr><td>Cash</td><td>524</td><td>123</td><td>482</td></tr><tr><td>Other</td><td>223</td><td>211</td><td>254</td></tr><tr><td colspan=\"4\">Current liabilities</td></tr><tr><td>Trade liabilities</td><td>154</td><td>125</td><td>421</td></tr><tr><td>Financial debt</td><td>231</td><td>474</td><td>572</td></tr><tr><td>Provisions</td><td>111</td><td>312</td><td>347</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.697,
+                0.114
+              ],
+              "content": "Table 24: year-end financial statement $( E ,$ thousands)"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_8_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.46,
+            0.862,
+            0.585
+          ],
+          "content": "<table><tbody><tr><td></td><td colspan=\"2\">2008</td><td colspan=\"2\">2009</td></tr><tr><td>Name</td><td>Entered</td><td>Won</td><td>Entered</td><td>Won</td></tr><tr><td>Bob</td><td>22</td><td>21</td><td>20</td><td>19</td></tr><tr><td>Sue</td><td>44</td><td>12</td><td>12</td><td>10</td></tr><tr><td>Sam</td><td>16</td><td>4</td><td>45</td><td>30</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.437,
+                0.74,
+                0.456
+              ],
+              "content": "Table 25: setting column and row scope via the tags panel"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_8_table_3.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.666,
+            0.82,
+            0.82
+          ],
+          "content": "|  | 2006 | 2007 | 2008 | 2009 |\n| --- | --- | --- | --- | --- |\n| Economics | A, B | A, C | A, C | A, C |\n| International relations | A, E | A, E | A, B | A, B |\n| Philosophy | A | A | A | A |\n| Politics | A, D | A, D | A, B | A |\n| Mathematics | B, C | B | A, B | A, B |\n| English | A, C | A, B | A,B | A, C |",
+          "captions": [
+            {
+              "bbox": [
+                0.141,
+                0.62,
+                0.829,
+                0.662
+              ],
+              "content": "Table 26: courses offered by Institution X. A = Bachelor of Science, B = Bachelor of Arts, C = Masters, D = Doctorate, E = Diploma"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_8_table_5.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 9,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.119,
+            0.862,
+            0.207
+          ],
+          "content": "| Name | Apples | Pears |\n| --- | --- | --- |\n| Bob Scott | 20 | 25 |\n| Susan. P. Arnold-Jones, BA, FRSA, MD | 24 | 15 |\n| Sam Holder-Dickinson | 14 | 10 |",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.761,
+                0.114
+              ],
+              "content": "Table 27: “table” with columns simulated by using tab stops"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_9_table_1.webp"
+        },
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.288,
+            0.862,
+            0.573
+          ],
+          "content": "<table><tbody><tr><td></td><td>2010</td><td>2009</td><td>2008</td></tr><tr><td colspan=\"4\">Non-current assets</td></tr><tr><td>Buildings</td><td>345</td><td>445</td><td>222</td></tr><tr><td>Investment</td><td>567</td><td>654</td><td>423</td></tr><tr><td>Intangibles</td><td>423</td><td>123</td><td>453</td></tr><tr><td colspan=\"4\">Current assets</td></tr><tr><td>Trade</td><td>435</td><td>634</td><td>231</td></tr><tr><td>Cash</td><td>524</td><td>123</td><td>482</td></tr><tr><td>Other</td><td>223</td><td>211</td><td>254</td></tr><tr><td colspan=\"4\">Current liabilities</td></tr><tr><td>Trade liabilities</td><td>154</td><td>125</td><td>421</td></tr><tr><td>Financial debt</td><td>231</td><td>474</td><td>572</td></tr><tr><td>Provisions</td><td>111</td><td>312</td><td>347</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.141,
+                0.242,
+                0.852,
+                0.283
+              ],
+              "content": "Table 28: year-end financial table (£, thousands) – headings problem revisited"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_9_table_3.webp"
+        }
+      ]
+    },
+    {
+      "page_idx": 10,
+      "blocks": [
+        {
+          "type": "table",
+          "bbox": [
+            0.136,
+            0.119,
+            0.863,
+            0.415
+          ],
+          "content": "<table><tbody><tr><td></td><td>South America</td><td>Asia</td><td>Africa</td><td>Australia</td></tr><tr><td colspan=\"5\">2010</td></tr><tr><td>Highest average</td><td>523.6</td><td>467.4</td><td>405.0</td><td>340.5</td></tr><tr><td>Highest in 24 hours</td><td>73.1</td><td>54.1</td><td>27.2</td><td>66.3</td></tr><tr><td>Highest in 12 hours</td><td>42.4</td><td>30.1</td><td>15.9</td><td>40.3</td></tr><tr><td colspan=\"5\">2009</td></tr><tr><td>Highest average</td><td>487.7</td><td>453.6</td><td>398.7</td><td>356</td></tr><tr><td>Highest in 24 hours</td><td>67.2</td><td>53.2</td><td>44.3</td><td>53.8</td></tr><tr><td>Highest in 12 hours</td><td>34.7</td><td>34.1</td><td>29.8</td><td>31.0</td></tr><tr><td colspan=\"5\">2008</td></tr><tr><td>Highest average</td><td>496.7</td><td>444.3</td><td>502.1</td><td>399.6</td></tr><tr><td>Highest in 24 hours</td><td>44.2</td><td>56.7</td><td>32.1</td><td>63.2</td></tr><tr><td>Highest in 12 hours</td><td>30.1</td><td>32.7</td><td>21.9</td><td>40.2</td></tr></tbody></table>",
+          "captions": [
+            {
+              "bbox": [
+                0.142,
+                0.095,
+                0.707,
+                0.113
+              ],
+              "content": "Table 29: multiple headers attributes for each data cell"
+            }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_10_table_1.webp"
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "file_suffix": "pdf",
+    "producer": {
+      "name": "mineru",
+      "version": "4.4.6"
+    },
+    "document": {
+      "title": "Design and build accessible PDF tables, sample tables",
+      "authors": [
+        "Ted Page"
+      ],
+      "languages": [
+        "en"
+      ],
+      "created_at": "2012-03-25T08:46:39+01:00",
+      "modified_at": "2017-09-27T22:57:46+01:00",
+      "creator_application": "Acrobat PDFMaker 10.1 for Word",
+      "producer_application": "Adobe PDF Library 10.0",
+      "page_count": 11,
+      "page_count_kind": "physical"
+    }
+  },
+  "extensions": {
+    "mineru": {
+      "tier": "basic",
+      "parse_mode": "txt"
+    },
+    "docvortex_layout": {
+      "version": 1,
+      "pages": [
+        {
+          "page_idx": 0,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 1,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 2,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 3,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 4,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 5,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 6,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 7,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 8,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 9,
+          "width_pt": 612,
+          "height_pt": 792
+        },
+        {
+          "page_idx": 10,
+          "width_pt": 612,
+          "height_pt": 792
+        }
+      ]
+    }
+  },
+  "is_full_document": true
+}

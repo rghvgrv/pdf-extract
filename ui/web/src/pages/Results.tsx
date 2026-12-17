@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, Job } from "../api";
+import { api, Engine, ENGINE_NAME, Job } from "../api";
 import { Copy, Grid } from "../components";
 import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
 
 interface TableEntry { tableNumber: number; pages: string; caption: string; columns: string[]; rows: number;
-  confidence: string; llm?: { status?: string }; csv: string; json: string }
+  confidence: string | null; llm?: { status?: string }; csv: string; json: string; source?: string; note?: string }
 interface ChartEntry { chartNumber: number; page: number; title: string; chartType: string; estimated: boolean;
   csv: string; json: string }
 interface ImageEntry { file: string; page: number; status: string; kind: string | null; description: string;
   ocrText: string; title: string }
-interface Doc { tables: TableEntry[]; charts: ChartEntry[]; images: ImageEntry[] }
+interface Doc { tables: TableEntry[]; charts: ChartEntry[]; images: ImageEntry[]; engine?: string;
+  mineruVersion?: string; tier?: string }
+
+const Eng = createContext<Engine>("docling");
 interface DataFile { columns: string[]; data: Record<string, unknown>[] }
 
 const TABS = ["Markdown", "Tables", "Charts", "Images", "Analysis"] as const;
@@ -27,14 +30,20 @@ export default function Results() {
   const [files, setFiles] = useState<string[] | null>(null);
   const [tab, setTab] = useState<Tab>("Markdown");
   const [left, setLeft] = useState(45);
+  const [eng, setEng] = useState<Engine>("docling");
   const viewer = useRef<PdfViewerHandle>(null);
   const split = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api.job(id).then(setJob);
-    fetch(`/api/jobs/${id}/document`).then((r) => (r.ok ? r.json() : null)).then(setDoc);
-    fetch(`/api/jobs/${id}/files`).then((r) => (r.ok ? r.json() : [])).then(setFiles);
+    api.job(id).then((j) => { setJob(j); if (j.engine === "mineru") setEng("mineru"); });
   }, [id]);
+  useEffect(() => {
+    if (!job) return;
+    setDoc(null);
+    setFiles(null);
+    api.document<Doc>(id, eng).then(setDoc).catch(() => setDoc(null));
+    api.files(id, eng).then(setFiles).catch(() => setFiles([]));
+  }, [id, eng, job?.id]);
 
   const drag = (e: React.PointerEvent) => {
     const box = split.current?.getBoundingClientRect();
@@ -56,8 +65,21 @@ export default function Results() {
           <p className="muted"><Link to={`/jobs/${id}`}>Run details</Link>
             {job.status !== "done" && " · partial results: the run did not finish"}</p>
         </div>
-        {doc && <ExportMenu id={id} doc={doc} />}
+        <div className="row">
+          {job.engine === "both" && (
+            <div className="switch" role="radiogroup" aria-label="Engine">
+              {(["docling", "mineru"] as Engine[]).map((e) => (
+                <button key={e} type="button" role="radio" aria-checked={eng === e} className={eng === e ? "on" : ""}
+                  onClick={() => { setEng(e); if (e === "mineru" && (tab === "Charts" || tab === "Analysis")) setTab("Tables"); }}>
+                  {ENGINE_NAME[e]}</button>))}
+            </div>
+          )}
+          {job.engine === "both" && <Link className="button" to={`/jobs/${id}/compare`}>Compare tables</Link>}
+          {doc && <Eng.Provider value={eng}><ExportMenu id={id} doc={doc} /></Eng.Provider>}
+        </div>
       </header>
+      {eng === "mineru" && doc?.mineruVersion && <p className="notice small">MinerU {doc.mineruVersion} · tier {doc.tier}:
+        table values and text are read by MinerU models, not taken from the PDF's text layer.</p>}
       <div className="split" ref={split}>
         <div className="pane" style={{ width: `${left}%` }}>
           <PdfViewer ref={viewer} url={`/api/jobs/${id}/pdf`} />
@@ -65,6 +87,7 @@ export default function Results() {
         <div className="handle" onPointerDown={drag} role="separator" aria-orientation="vertical"
           aria-label="Resize the panes" />
         <div className="pane right">
+          <Eng.Provider value={eng}>
           {!doc ? <Partial id={id} files={files} /> : (
             <>
               <div className="tabs" role="tablist">
@@ -79,12 +102,14 @@ export default function Results() {
                 {tab === "Tables" && doc.tables.map((t) => <TableCard key={t.tableNumber} id={id} t={t} go={go} />)}
                 {tab === "Tables" && !doc.tables.length && <p className="muted">No tables found.</p>}
                 {tab === "Charts" && doc.charts.map((c) => <ChartCard key={c.chartNumber} id={id} c={c} go={go} />)}
-                {tab === "Charts" && !doc.charts.length && <p className="muted">No charts found.</p>}
+                {tab === "Charts" && !doc.charts.length && <p className="muted">
+                  {eng === "mineru" ? "Not produced by MinerU." : "No charts found."}</p>}
                 {tab === "Images" && <Images id={id} images={doc.images} go={go} />}
-                {tab === "Analysis" && <Analysis id={id} />}
+                {tab === "Analysis" && (eng === "mineru" ? <p className="muted">Not produced by MinerU.</p> : <Analysis id={id} />)}
               </div>
             </>
           )}
+          </Eng.Provider>
         </div>
       </div>
     </div>
@@ -92,7 +117,8 @@ export default function Results() {
 }
 
 function ExportMenu({ id, doc }: { id: string; doc: Doc }) {
-  const f = (p: string) => api.file(id, p);
+  const eng = useContext(Eng);
+  const f = (p: string) => api.file(id, p, eng);
   return (
     <details className="menu">
       <summary className="button">Export</summary>
@@ -108,20 +134,22 @@ function ExportMenu({ id, doc }: { id: string; doc: Doc }) {
 }
 
 function Partial({ id, files }: { id: string; files: string[] | null }) {
+  const eng = useContext(Eng);
   if (files === null) return <p className="muted">Loading…</p>;
   if (!files.length) return <p className="muted">The run stopped before it wrote any files.</p>;
   return (
     <div className="tab-body">
       <p>The run stopped before <code>document.json</code> was written. Files written so far:</p>
-      <ul>{files.map((p) => <li key={p}><a href={api.file(id, p)} target="_blank" rel="noreferrer">{p}</a></li>)}</ul>
+      <ul>{files.map((p) => <li key={p}><a href={api.file(id, p, eng)} target="_blank" rel="noreferrer">{p}</a></li>)}</ul>
     </div>
   );
 }
 
 function MarkdownTab({ id }: { id: string }) {
+  const eng = useContext(Eng);
   const [text, setText] = useState<string | null>(null);
   const [raw, setRaw] = useState(false);
-  useEffect(() => { api.text(id, "document.md").then(setText).catch(() => setText("")); }, [id]);
+  useEffect(() => { api.text(id, "document.md", eng).then(setText).catch(() => setText("")); }, [id, eng]);
   if (text === null) return <p className="muted">Loading…</p>;
   return (
     <div>
@@ -133,7 +161,7 @@ function MarkdownTab({ id }: { id: string }) {
         <div className="markdown">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
             img: ({ src, alt }) => <img alt={alt || ""} src={typeof src === "string" && !/^[a-z]+:|^\//i.test(src)
-              ? api.file(id, src) : src} />,
+              ? api.file(id, src, eng) : src} />,
           }}>{text}</ReactMarkdown>
         </div>
       )}
@@ -142,12 +170,14 @@ function MarkdownTab({ id }: { id: string }) {
 }
 
 function useData(id: string, path: string) {
+  const eng = useContext(Eng);
   const [data, setData] = useState<DataFile | null>(null);
-  useEffect(() => { api.json<DataFile>(id, path).then(setData).catch(() => undefined); }, [id, path]);
+  useEffect(() => { api.json<DataFile>(id, path, eng).then(setData).catch(() => undefined); }, [id, path, eng]);
   return data;
 }
 
 function TableCard({ id, t, go }: { id: string; t: TableEntry; go: (n: number) => void }) {
+  const eng = useContext(Eng);
   const data = useData(id, t.json);
   const merged = /[-,]/.test(String(t.pages));
   const llm = t.llm?.status && t.llm.status !== "not needed";
@@ -155,7 +185,8 @@ function TableCard({ id, t, go }: { id: string; t: TableEntry; go: (n: number) =
     <article className="card" data-testid="table-card">
       <header>
         <strong>Table {t.tableNumber} · page{merged ? "s" : ""} {t.pages} · {t.rows} × {t.columns.length}</strong>
-        <span className={`badge conf-${t.confidence}`}>{t.confidence}</span>
+        {t.confidence ? <span className={`badge conf-${t.confidence}`}>{t.confidence}</span>
+          : <span className="badge">{t.note || "values read by MinerU models"}</span>}
         {merged && <span className="badge">merged across pages</span>}
         {llm && <span className="badge">layout checked by LLM</span>}
       </header>
@@ -163,13 +194,14 @@ function TableCard({ id, t, go }: { id: string; t: TableEntry; go: (n: number) =
       {data ? <Grid columns={data.columns} rows={data.data} /> : <p className="muted">Loading…</p>}
       <div className="row">
         <button type="button" className="small-btn" onClick={() => go(firstPage(t.pages))}>Go to page</button>
-        <a className="small-btn button" href={api.file(id, t.csv)} download>Download CSV</a>
+        <a className="small-btn button" href={api.file(id, t.csv, eng)} download>Download CSV</a>
       </div>
     </article>
   );
 }
 
 function ChartCard({ id, c, go }: { id: string; c: ChartEntry; go: (n: number) => void }) {
+  const eng = useContext(Eng);
   const data = useData(id, c.json);
   return (
     <article className="card">
@@ -182,21 +214,22 @@ function ChartCard({ id, c, go }: { id: string; c: ChartEntry; go: (n: number) =
       {data ? <Grid columns={data.columns} rows={data.data} /> : <p className="muted">Loading…</p>}
       <div className="row">
         <button type="button" className="small-btn" onClick={() => go(c.page)}>Go to page</button>
-        <a className="small-btn button" href={api.file(id, c.csv)} download>Download CSV</a>
+        <a className="small-btn button" href={api.file(id, c.csv, eng)} download>Download CSV</a>
       </div>
     </article>
   );
 }
 
 function Images({ id, images, go }: { id: string; images: ImageEntry[]; go: (n: number) => void }) {
+  const eng = useContext(Eng);
   const shown = images.filter((i) => i.file && i.status === "ok");
   if (!shown.length) return <p className="muted">No images kept.</p>;
   return (
     <div className="images">
       {shown.map((im) => (
         <figure key={im.file} className="card">
-          <a href={api.file(id, im.file)} target="_blank" rel="noreferrer" title="Open full size">
-            <img src={api.file(id, im.file)} alt={im.title || im.description || im.file} loading="lazy" />
+          <a href={api.file(id, im.file, eng)} target="_blank" rel="noreferrer" title="Open full size">
+            <img src={api.file(id, im.file, eng)} alt={im.title || im.description || im.file} loading="lazy" />
           </a>
           <figcaption className="small">
             <strong>{im.kind ? im.kind.replace(/_/g, " ") : "image"}</strong> · page {im.page}
@@ -211,8 +244,9 @@ function Images({ id, images, go }: { id: string; images: ImageEntry[]; go: (n: 
 }
 
 function Analysis({ id }: { id: string }) {
+  const eng = useContext(Eng);
   const [a, setA] = useState<Record<string, any> | null | undefined>(undefined);
-  useEffect(() => { api.json<Record<string, any>>(id, "analysis.json").then(setA).catch(() => setA(null)); }, [id]);
+  useEffect(() => { api.json<Record<string, any>>(id, "analysis.json", eng).then(setA).catch(() => setA(null)); }, [id, eng]);
   if (a === undefined) return <p className="muted">Loading…</p>;
   if (!a || !Object.keys(a).length || a.error) {
     return <p className="muted">Not available: the text model was off for this run, or it failed.</p>;

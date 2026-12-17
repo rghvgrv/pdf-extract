@@ -49,6 +49,19 @@ pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-h
 
 Docling downloads its models on the first run (internet needed once).
 
+### Optional: MinerU as a second engine (local UI only)
+
+The local UI (`python -m ui`) can also run [MinerU](https://github.com/opendatalab/MinerU) and compare its tables with Docling's. MinerU stays in its own environment, so the project's dependencies do not change. Tested version: **MinerU 4.4.6** (basic tier, CPU).
+
+```bash
+uv venv .mineru --python 3.12
+uv pip install --python .mineru "mineru==4.4.6"
+.mineru\Scripts\mineru-kit models download --tier basic     # Linux: .mineru/bin/mineru-kit
+.mineru\Scripts\mineru-kit models verify --tier basic
+```
+
+The UI finds `.mineru\Scripts\mineru-kit.exe` (Linux: `.mineru/bin/mineru-kit`) and runs it locally only: no `--remote`, no telemetry, no update check. MinerU's table values come from its own models, not from the PDF's text layer; the UI says so on every MinerU table.
+
 ## Usage
 
 ```bash

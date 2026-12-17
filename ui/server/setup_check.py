@@ -103,9 +103,49 @@ def ollama_status(host=None):
                 "how_to_start": "Start Ollama: run `ollama serve`, or open the Ollama app on Windows."}
 
 
-def mineru_status():
-    # ponytail: placeholder until M4 adds the MinerU engine (8.5)
-    return {"installed": False, "version": None, "reason": "the MinerU engine is added in M4"}
+MINERU_PROBE_TIMEOUT_S = 60
+_mineru = {}
+
+
+def mineru_probe(args):
+    """(exit code, output) of `mineru-kit <args>`, through a file (see run); None when it cannot run."""
+    from ui.engines.mineru_runner import environment
+    with tempfile.TemporaryFile() as f:
+        try:
+            p = subprocess.run([str(config.MINERU_BIN), *args], stdin=subprocess.DEVNULL, stdout=f,
+                               stderr=subprocess.STDOUT, env=environment(), timeout=MINERU_PROBE_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        f.seek(0)
+        return p.returncode, f.read().decode("utf-8", "replace")
+
+
+def mineru_status(refresh=False):
+    """MinerU binary, version and models per tier (8.5). The probes take a few seconds, so the answer
+    is kept until a Recheck."""
+    if _mineru and not refresh:
+        return _mineru["status"]
+    from concurrent.futures import ThreadPoolExecutor
+    status = {"installed": False, "version": None, "models_ok": {t: False for t in config.MINERU_MODEL_TIERS},
+              "bin": str(config.MINERU_BIN), "install_commands": config.MINERU_INSTALL}
+    if config.MINERU_BIN.exists():
+        with ThreadPoolExecutor(1 + len(config.MINERU_MODEL_TIERS)) as pool:
+            version = pool.submit(mineru_probe, ["version", "--json"])
+            models = {t: pool.submit(mineru_probe, ["models", "verify", "--tier", t]) for t in config.MINERU_MODEL_TIERS}
+            v = version.result()
+            if v and v[0] == 0:
+                try:
+                    status["version"] = json.loads(v[1][v[1].index("{"):])["mineru_version"]
+                    status["installed"] = True
+                except (ValueError, KeyError):
+                    pass
+            status["models_ok"] = {t: bool(f.result() and f.result()[0] == 0) for t, f in models.items()}
+    if status["installed"] and not status["models_ok"].get(config.MINERU_DEFAULT_TIER):
+        status["install_commands"] = config.MINERU_INSTALL[2:]
+    elif status["installed"]:
+        status["install_commands"] = []
+    _mineru["status"] = status
+    return status
 
 
 def profile(hw):
@@ -170,9 +210,9 @@ def recommend(prof, ollama, gb=None):
             "pull_commands": [f"ollama pull {m['name']}" for m in models.values() if not m["installed"]]}
 
 
-def setup_report(hw):
+def setup_report(hw, recheck=False):
     prof = profile(hw)
     ollama = ollama_status()
     gb = estimates()
-    return {"system": prof, "ollama": ollama, "mineru": mineru_status(), "estimates": gb,
+    return {"system": prof, "ollama": ollama, "mineru": mineru_status(recheck), "estimates": gb,
             **recommend(prof, ollama, gb)}

@@ -53,7 +53,27 @@ ESTIMATE_MIN_JOBS = 3
 # ---- system check (5.5) ----
 PROBE_TIMEOUT_S = 5
 
-# ---- MinerU (8), used from M4 ----
-MINERU_BIN = ROOT / ".mineru" / ("Scripts/mineru.exe" if sys.platform == "win32" else "bin/mineru")
+# ---- MinerU (8) ----
+MINERU_BIN = ROOT / ".mineru" / ("Scripts/mineru-kit.exe" if sys.platform == "win32" else "bin/mineru-kit")
 MINERU_TIMEOUT_MIN = 60
 MINERU_DEFAULT_TIER = "basic"
+MINERU_TIERS = ("flash", "basic", "standard", "advanced")
+MINERU_MODEL_TIERS = ("basic", "standard")          # tiers `models verify` knows; flash needs no models
+# rule 5: no telemetry, no update check against PyPI, never the remote parse service (no --remote)
+MINERU_ENV = {"MINERU_TELEMETRY_DISABLED": "1", "MINERU_UPDATE_CHECK_ENABLED": "false",
+              "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
+MINERU_INSTALL = ["uv venv .mineru --python 3.12",
+                  'uv pip install --python .mineru "mineru==4.4.6"',  # tested version (README)
+                  f"{Path('.mineru') / ('Scripts' if sys.platform == 'win32' else 'bin') / 'mineru-kit'} models download --tier basic",
+                  f"{Path('.mineru') / ('Scripts' if sys.platform == 'win32' else 'bin') / 'mineru-kit'} models verify --tier basic"]
+MINERU_TO_CHECK_PCT = 95                             # pages under this text-kept share are listed to check
+
+# ---- table comparison (8.6) ----
+CONTINUATION_MIN = 0.6
+MATCH_MIN = 0.45
+MATCH_REVIEW_BAND = (0.45, 0.6)
+MATCH_WEIGHTS = {"page": 0.1, "box": 0.2, "header": 0.2, "content": 0.3, "structure": 0.1, "order": 0.1}
+GROUP_MIN_GAIN = 0.05
+ROW_PAIR_MIN = 0.5
+CONTINUATION_EDGE = 0.3                              # bottom / top share of the page text area
+COLUMN_X_OVERLAP_MIN = 0.7
