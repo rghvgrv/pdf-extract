@@ -247,14 +247,19 @@ def column_order(doc):
                 or not left or not right:
             continue                              # no two columns of prose: not a column layout
         # a heading over both columns, also when it is short: starts at the left column's edge,
-        # with nothing beside it in the right column but right-column items above and below it
+        # with right-column items above and below it, and the right column clear one heading
+        # height above and below it (a section break; a paragraph break leaves less space) and
+        # starting again within 3 heading heights under it (both columns go on below it)
         x_left = min(n[2].x0 for n in left)
 
         def heads_band(n):
             r = n[2]
+            h = r.height
+            below = [m[2].y0 for m in right if m[2].y0 >= r.y1]
             return getattr(n[1], "label", None) in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE) \
-                and abs(r.x0 - x_left) <= 3 and not any(m[2].y0 < r.y1 and m[2].y1 > r.y0 for m in right) \
-                and any(m[2].y1 <= r.y0 for m in right) and any(m[2].y0 >= r.y1 for m in right)
+                and abs(r.x0 - x_left) <= 3 and below and min(below) - r.y1 <= 3 * h \
+                and any(m[2].y1 <= r.y0 for m in right) \
+                and not any(m[2].y0 < r.y1 + h and m[2].y1 > r.y0 - h for m in right)
         across = sorted((n for n in on if n[2].x0 < g < n[2].x1 or (n in left and heads_band(n))),
                         key=lambda n: n[2].y0)
         left = [n for n in left if n not in across]

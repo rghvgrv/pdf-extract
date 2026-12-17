@@ -58,6 +58,26 @@ def cut_page(path):
     doc.save(path)
 
 
+def lines(page, x, y, n, tag):
+    """A paragraph of n lines at (x, y), one line every 11.5 pt."""
+    words = (f"[{tag}] " + W1 * 12).split()
+    for i in range(n):
+        line, words = words[:8], words[8:]
+        page.insert_text((x, y + 11.5 * i), " ".join(line) + ("." if i == n - 1 else ""), fontsize=9.5)
+
+
+def subheading_page(path):
+    """Two columns; a subheading in the left column lines up with a paragraph break in the right one."""
+    doc = pymupdf.open()
+    p = doc.new_page()
+    lines(p, 50, 80, 20, "L1")
+    p.insert_text((50, 316), "2.3 Costs", fontsize=11, fontname="hebo")
+    lines(p, 50, 334, 20, "L2")
+    lines(p, 305, 80, 20, "R1")                   # ends just above the subheading
+    lines(p, 305, 330, 20, "R2")                  # starts just under it
+    doc.save(path)
+
+
 @pytest.fixture(scope="module")
 def models():
     return Models(Settings(**OFF))
@@ -90,3 +110,8 @@ def test_two_column_report(models, tmp_path):
         m for n in (1, 2) for m in (f"{n}.1 Overview", f"[P{n}A]", f"[P{n}B]", f"[P{n}C]", f"[P{n}D]",
                                     f"{n}.2 Outlook", f"[P{n}E]", f"[P{n}F]")])
     assert md.find("[P1B]") < md.find("Key numbers") < md.find("[P1C]")      # the list stays in place
+
+
+def test_subheading_beside_a_paragraph_break_is_not_a_band(models, tmp_path):
+    md, _ = run(models, tmp_path, subheading_page)
+    in_order(md, ["[L1]", "2.3 Costs", "[L2]", "[R1]", "[R2]"])
