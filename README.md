@@ -112,7 +112,7 @@ A local web app on top of the same pipeline: upload PDFs, follow each run live, 
 
 ```bash
 uv run pytest tests/                      # backend and pipeline hooks, about 30 min (real extraction runs)
-cd ui/web && npm install && npx playwright install chromium && npx playwright test   # browser tests, about 15 min
+cd ui/web && npm install && npx playwright install chromium && npx playwright test   # browser tests, about 3 min
 ```
 
 The Playwright tests start their own server on port 8766 with a fresh data folder under `e2e/.data/`, so they never touch `ui_data/`. Rebuild the frontend after changing `ui/web/src`: `cd ui/web && npm run build`. Run the heavy tests one at a time: each Docling worker needs about 2 GB of RAM.
