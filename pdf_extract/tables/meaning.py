@@ -30,6 +30,7 @@ _MONTH = (r"(?:jan|feb|m[aä]r|apr|ma[yi]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|
 TABLE_DATE_RE = re.compile(
     r"^(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\.?\s+" + _MONTH + r"\.?\s+\d{2,4}|" + _MONTH +
     r"\.?\s+\d{1,2},?\s+\d{4}|(?:q[1-4]|h[12]|fy)\s*[-/]?\s*\d{2,4}|\d{4}-\d{2}|" + _MONTH + r"\.?\s+\d{4})$", re.I)
+LABEL_VALUE_RE = re.compile(r"^[^\W\d_][^:]{0,40}?\s*:\s*\S")
 KV_LABEL_HEADERS = {"field", "fields", "item", "key", "name", "attribute", "parameter", "property", "label",
                     "term", "terms", "particulars", "feld", "merkmal", "champ", "campo", "kenmerk"}
 KV_VALUE_HEADERS = {"value", "values", "details", "detail", "description", "information", "info", "data",
@@ -294,6 +295,11 @@ def decide_meaning(grid, fills, hsegs=()):
                 if look not in levels:
                     levels.append(look)
                 groups[r] = levels.index(look)
+        # "label : value" lines one right after another are fields (a form's header block read
+        # with its table), not headings: a heading has data rows under it
+        kv = {r for r in groups if LABEL_VALUE_RE.match(rows[r][0].text)}
+        for r in [r for r in kv if r - 1 in kv or r + 1 in kv]:
+            del groups[r]
         if groups:
             evidence.append(f"{plural(len(groups), 'group heading row')} (one cell set apart by spanning, style "
                             f"or indent{', ' + str(len(levels)) + ' levels' if len(levels) > 1 else ''}) "
@@ -490,11 +496,17 @@ def assemble(grid, title_rows, header_rows, layout, continuations, groups=()):
     if layout == "key-value" and len(columns) in (2, 4):
         pairs = [(0, 1)] if len(columns) == 2 else [(0, 1), (2, 3)]
         kv = [[r[l].strip().rstrip(":").strip(), r[v]] for r in body for l, v in pairs if r[l] or r[v]]
-        fields = {}
-        for label, value in kv:
-            k, i = label or "(no label)", 2
-            while k in fields:
-                k, i = f"{label or '(no label)'} ({i})", i + 1
-            fields[k] = value
+        fields = as_fields(kv)
         columns, body = ["Field", "Value"], kv
     return columns, body, title, fields
+
+
+def as_fields(kv):
+    """{label: value} of [label, value] pairs; a label seen again gets " (2)"."""
+    fields = {}
+    for label, value in kv:
+        k, i = label or "(no label)", 2
+        while k in fields:
+            k, i = f"{label or '(no label)'} ({i})", i + 1
+        fields[k] = value
+    return fields

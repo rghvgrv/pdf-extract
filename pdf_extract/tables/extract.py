@@ -12,9 +12,21 @@ from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import CAPTION_START_RE
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
+from pdf_extract.tables.form import read_form
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
 from pdf_extract.tables.merge import continues_on, merge_tables, page_part
 from pdf_extract.tables.recover import (include_header_above, side_by_side, table_footnotes, text_tables)
+
+
+def texts_in(doc, page_no, rect):
+    """Docling's text items on the page whose centre lies in rect (not pictures, not tables)."""
+    out = []
+    for it, _ in walk(doc, traverse_pictures=False):
+        p, r = item_rect(it, doc)
+        if p == page_no and r is not None and not isinstance(it, (PictureItem, TableItem)) \
+                and rect.contains(pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
+            out.append(it)
+    return out
 
 
 def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, scanned=()):
@@ -54,7 +66,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         except Exception as ex:
             run.error(f"table {number} (page {page_no}): Docling export failed: {ex}")
             d_cols, d_rows = [], []
-        t = None
+        t = form = None
+        title_kept = False
         if rect is not None and page_no and 1 <= page_no <= len(pdf):
             page = pdf[page_no - 1]
             m = TABLE_REGION_MARGIN
@@ -67,8 +80,19 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             box, header_lines = include_header_above(page, box, wm, page_info(page_no)["fills"])
             covered.setdefault(page_no, []).append(box)
             try:
-                boxes = side_by_side(page, box, wm, page_info(page_no)["fills"], page_info(page_no)["segs"]["h"])
-                found = [(b, read_table(page, page_no, b, ctx)) for b in boxes]
+                form = read_form(page, page_no, box, ctx)       # a payslip: field blocks and tables
+                if form:
+                    found = [(pymupdf.Rect(x["grid"]["bbox"]), x) for x in form]
+                    # Docling's own reading of the form's sections (field blocks it read as text
+                    # beside its table) goes: the sections replace it
+                    gone = {id(it): it for x in form for it in texts_in(doc, page_no, pymupdf.Rect(x["grid"]["bbox"]))}
+                    if gone:
+                        doc.delete_items(node_items=list(gone.values()))
+                    title_kept = bool(texts_in(doc, page_no, box))     # the form's name, still as text
+                else:
+                    boxes = side_by_side(page, box, wm, page_info(page_no)["fills"],
+                                         page_info(page_no)["segs"]["h"])
+                    found = [(b, read_table(page, page_no, b, ctx)) for b in boxes]
                 beside = [(b, x) for b, x in found[1:] if x is not None]   # a table next to the first
                 t = found[0][1] if found[0][1] is not None else (beside.pop(0)[1] if beside else None)
                 if t is not None and header_lines:
@@ -85,7 +109,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                 try:
                     # Docling's table markdown starts with the caption: keep it
                     cap = item.caption_text(doc) or ""
-                    if t["title"] and t["title"] not in cap:     # a title row read off the table
+                    if t["title"] and t["title"] not in cap and not title_kept:   # a title row read off the table
                         cap = (cap + "\n\n" if cap else "") + t["title"]
                     replacements.append((item.export_to_markdown(doc=doc),
                                          (cap + "\n\n" if cap else "")
@@ -126,12 +150,13 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                         and text and len(text) <= 200 and text not in caption and not CAPTION_START_RE.match(text):
                     caption += " " + text
         t.update(page=page_no, pageEnd=item.prov[-1].page_no if item.prov else page_no,
-                 top=rect.y0 if rect is not None else 0, caption=caption or t["title"],
+                 top=(t["grid"]["bbox"][1] if form else rect.y0) if rect is not None else 0, caption=caption or t["title"],
                  mergedParts=1, itemId=id(item),
                  followsId=id(follows[id(item)]) if follows.get(id(item)) else None)
         pieces.append(t)
         for b, x in beside:
-            x.update(source="pdf", note="a separate table beside the one before, in the same Docling box",
+            x.update(source="pdf", note="a section of the same form" if form else
+                     "a separate table beside the one before, in the same Docling box",
                      page=page_no, pageEnd=page_no, top=b.y0 + 0.01, caption=t["caption"], mergedParts=1,
                      itemId=None, followsId=None)
             pieces.append(x)

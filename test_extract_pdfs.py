@@ -346,6 +346,83 @@ def test_invoice_lines_not_field_list():
     assert t["columns"] == ["Description", "Quantity", "Unit Price", "Amount"], t["columns"]
 
 
+def payslip_page():
+    """A made-up payslip laid out like a real one: one ruled box cut by full-width rules into a
+    title, a 4-column "label : value" block, Earnings and Deductions side by side under one
+    middle line (header, rows, totals) and a net pay block. Returns (doc, page, box)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+
+    def put(x, y, s, right=False):
+        page.insert_text((x - pymupdf.get_text_length(s, fontname="helv", fontsize=8) if right else x, y), s,
+                         fontname="helv", fontsize=8)
+
+    def rule(y, x0=42, x1=570):
+        page.draw_line((x0, y), (x1, y), width=0.6)
+    page.draw_rect(pymupdf.Rect(42, 10, 570, 330), width=1.2)
+    put(250, 24, "Example Widgets Private Limited")
+    put(230, 40, "Pay Slip for the Month of March 2031")
+    rule(50)
+    fields = [("EMP CODE", "A-1042", "Employee Name", "Jane Q Sample"), ("DOJ", "01/02/2029", "Designation", "Analyst"),
+              ("Bank name", "First Test Bank", "Account no", "000123456789"), ("PAID DAYS", "31.00", "LOP DAYS", "0.00")]
+    y = 62
+    for a, av, b, bv in fields:
+        put(45, y, a), put(160, y, f": {av}"), put(308, y, b), put(420, y, f": {bv}")
+        y += 13
+    rule(112)
+    put(45, 124, "EARNINGS"), put(224, 124, "ACTUAL", True), put(303, 124, "EARNED", True)
+    put(308, 124, "DEDUCTION"), put(567, 124, "AMOUNT", True)
+    rule(130)
+    page.draw_line((306, 112), (306, 290), width=0.6)
+    earn = [("Basic Pay", "50,000.00", "50,000.00"), ("House Rent Allowance", "20,000.00", "20,000.00"),
+            ("Special Allowance", "7,500.00", "7,500.00"), ("Travel Allowance", "0.00", "1,250.00")]
+    ded = [("Income Tax", "6,100.00"), ("Provident Fund", "1,800.00"), ("Profession Tax", "200.00")]
+    for k, (name, actual, earned) in enumerate(earn):
+        put(45, 142 + 13 * k, name), put(224, 142 + 13 * k, actual, True), put(303, 142 + 13 * k, earned, True)
+    for k, (name, amount) in enumerate(ded):
+        put(308, 142 + 13 * k, name), put(567, 142 + 13 * k, amount, True)
+    rule(270)
+    put(45, 282, "GROSS EARNINGS"), put(224, 282, "77,500.00", True), put(303, 282, "78,750.00", True)
+    put(308, 282, "GROSS DEDUCTION"), put(567, 282, "8,100.00", True)
+    rule(290)
+    put(45, 304, "NET PAY"), put(90, 304, ": 70,650.00")
+    put(45, 318, "IN WORDS"), put(90, 318, ": Seventy Thousand Six Hundred Fifty Only")
+    return doc, page, pymupdf.Rect(39, 7, 573, 333)
+
+
+def test_payslip_form():
+    """A payslip is a form, not one table: a field block, an Earnings table with its 3 columns, a
+    Deductions table with its 2, and the net pay fields - no Group column, no merged columns."""
+    from pdf_extract.tables.form import read_form
+
+    doc, page, box = payslip_page()
+    info = {"segs": collect_segments(page), "fills": page_fills(page), "ruled": []}
+    ctx = {"wm": None, "run": None, "settings": None, "page": lambda n: info, "llm_down": False}
+    t = read_form(page, 1, box, ctx)
+    assert t is not None and len(t) == 4, t
+    head, earn, ded, net = t
+    assert head["title"] == "Example Widgets Private Limited Pay Slip for the Month of March 2031", head["title"]
+    assert head["layout"]["layout"] == "key-value" and head["columns"] == ["Field", "Value"]
+    assert head["fields"]["EMP CODE"] == "A-1042" and head["fields"]["Employee Name"] == "Jane Q Sample"
+    assert head["fields"]["LOP DAYS"] == "0.00" and len(head["fields"]) == 8, head["fields"]
+    assert earn["columns"] == ["EARNINGS", "ACTUAL", "EARNED"], earn["columns"]
+    assert earn["rows"][0] == ["Basic Pay", "50,000.00", "50,000.00"], earn["rows"]
+    assert earn["rows"][-1] == ["GROSS EARNINGS", "77,500.00", "78,750.00"], earn["rows"]
+    assert len(earn["rows"]) == 5 and earn["layout"]["layout"] == "grid"
+    assert ded["columns"] == ["DEDUCTION", "AMOUNT"] and ded["rows"][-1] == ["GROSS DEDUCTION", "8,100.00"], ded
+    assert len(ded["rows"]) == 4 and ded["layout"]["layout"] == "grid"
+    assert net["fields"] == {"NET PAY": "70,650.00", "IN WORDS": "Seventy Thousand Six Hundred Fifty Only"}
+    # an ordinary ruled table is not a form
+    with pymupdf.open(PDF) as pdf:
+        p = pdf[0]
+        segs = collect_segments(p)
+        info2 = {"segs": segs, "fills": page_fills(p)}
+        ctx2 = {"wm": None, "run": None, "settings": None, "page": lambda n: info2, "llm_down": False}
+        for h, v in [c for c in _components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]:
+            rb = pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h), max(x for x, *_ in v), max(y for y, *_ in h))
+            assert read_form(p, 1, rb + (-1, -1, 1, 1), ctx2) is None
+
+
 if __name__ == "__main__":
     test_cut_json()
     test_watermark_residue()
@@ -357,4 +434,5 @@ if __name__ == "__main__":
     test_caption_split_across_pages()
     test_continuation_needs_same_caption()
     test_invoice_lines_not_field_list()
+    test_payslip_form()
     print("all checks passed")
