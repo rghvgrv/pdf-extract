@@ -26,8 +26,9 @@ def row(page, y, cells, font="helv"):
             page.insert_text((x, y), c, fontsize=9, fontname=font)
 
 
-def two_pages(path, repeat_header):
-    """20 rows on page 1 (a value in every column), 15 on page 2 with Note empty in every row."""
+def two_pages(path, repeat_header, margins=True):
+    """20 rows on page 1 (a value in every column), 15 on page 2 with Note empty in every row.
+    Without the margin lines Docling returns nothing at all for page 2."""
     doc = pymupdf.open()
     p1 = doc.new_page()
     p1.insert_text((72, 60), "Orders placed in the spring", fontsize=13, fontname="hebo")
@@ -42,7 +43,7 @@ def two_pages(path, repeat_header):
         y += 18
     for i in range(15):
         row(p2, y + 16 * i, [f"Gadget {chr(65 + i)}", str(30 + i), f"{7 + i}.25", ""])
-    for n, p in enumerate(doc, 1):
+    for n, p in enumerate(doc if margins else [], 1):
         p.insert_text((480, 30), f"Page {n} of 2", fontsize=8)
         p.insert_text((72, 800), f"Closing balance {1000 + 237 * n:,}.00", fontsize=8)
     doc.save(path)
@@ -74,6 +75,19 @@ def test_table_over_two_pages_is_one(models, tmp_path, repeat_header):
     # each page's own closing balance stays in the text; "Page n of 2" is a running header
     assert "Closing balance 1,237.00" in md and "Closing balance 1,474.00" in md
     assert "Page 1 of 2" not in md
+
+
+def test_page_docling_left_empty_is_not_lost(models, tmp_path):
+    """Docling returns no items for page 2 of this PDF: its words are taken from the text layer,
+    so the table on it is still read and joined to page 1's."""
+    pdf = tmp_path / "bare.pdf"
+    two_pages(pdf, False, margins=False)
+    out = Path(process_pdf(pdf, tmp_path / "out", Settings(**OFF), models)["output"])
+    doc = json.loads((out / "document.json").read_text(encoding="utf-8"))
+    assert any("page 2: Docling returned nothing" in i["message"] for i in doc["issues"])
+    assert doc["quality"]["pages"][1]["retention"] >= 99
+    assert [(t["pages"], t["rows"]) for t in doc["tables"]] == [("1-2", 35)]
+    assert "| Gadget O | 44 | 21.25 |  |" in (out / "document.md").read_text(encoding="utf-8")
 
 
 def test_offset_page_numbers_are_a_footer_amounts_are_not():

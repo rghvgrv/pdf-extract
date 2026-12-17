@@ -2,11 +2,14 @@
 import math
 import re
 
-from docling_core.types.doc import ContentLayer, DocItemLabel, PictureItem, TableItem, TextItem
+import pymupdf
+from docling_core.types.doc import (BoundingBox, ContentLayer, CoordOrigin, DocItemLabel, PictureItem,
+                                    ProvenanceItem, TableItem, TextItem)
 
 from pdf_extract.config import HEADER_REPEAT_SHARE, JOIN_MIN_CHARS, PAGE_BAND_SHARE, PAGE_NUMBER_RE
 from pdf_extract.text import fix_chars, fix_spacing, normalize_text
 from pdf_extract.geometry import item_rect, page_of, walk
+from pdf_extract.tables.words import phrases, table_words, text_lines
 
 
 # ======================================================================
@@ -59,6 +62,53 @@ def clean_docling_text(doc, restore):
             if new != item.text:
                 item.text, changed = new, changed + 1
     return changed
+
+
+def fill_empty_pages(doc, pdf, wm, scanned, run):
+    """A page with a text layer for which Docling returned nothing in the body
+    would be lost: its words go in as text items, in reading order after the
+    pages before - one item per table-like line (words far apart: the table
+    step can still read them as a table), prose lines joined into paragraphs
+    where the gap between lines is small. Returns the pages filled."""
+    on_page = {}
+    for item, _ in walk(doc, traverse_pictures=False):
+        if item.prov:
+            on_page.setdefault(item.prov[0].page_no, []).append(item)
+    filled = []
+    for n in range(1, len(pdf) + 1):
+        if n in scanned or on_page.get(n) or n not in doc.pages:
+            continue
+        lines = text_lines(table_words(pdf[n - 1], pdf[n - 1].rect, wm))
+        if not lines:
+            continue
+        blocks = []                     # [[line, ...]]: one text item each
+        for ln in lines:
+            last = blocks[-1][-1] if blocks else None
+            prose = len(phrases(ln)) == 1
+            if last and prose and len(phrases(last)) == 1 and \
+                    min(w.rect.y0 for w in ln) - max(w.rect.y1 for w in last) <= 0.8 * max(w.size for w in ln):
+                blocks[-1].append(ln)
+            else:
+                blocks.append([ln])
+        # after the last body item of the pages before (a direct child of the body), else first
+        before = [it for it, _ in walk(doc, traverse_pictures=False)
+                  if it.prov and it.prov[0].page_no < n and it.parent and it.parent.cref == "#/body"]
+        first = [it for it, _ in walk(doc, traverse_pictures=False) if it.parent and it.parent.cref == "#/body"]
+        sibling, after = (before[-1], True) if before else (first[0], False) if first else (None, True)
+        for block in blocks:
+            text = " ".join(" ".join(w.text for w in ln) for ln in block)
+            box = pymupdf.Rect(block[0][0].rect)
+            for w in (w for ln in block for w in ln):
+                box |= w.rect
+            prov = ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
+                l=box.x0, t=box.y0, r=box.x1, b=box.y1, coord_origin=CoordOrigin.TOPLEFT))
+            sibling = doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=text, prov=prov,
+                                      after=after) if sibling is not None else \
+                doc.add_text(label=DocItemLabel.TEXT, text=text, prov=prov)
+            after = True
+        filled.append(n)
+        run.warn(f"page {n}: Docling returned nothing for this page - its text was added from the PDF's text layer")
+    return filled
 
 
 AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}\b")

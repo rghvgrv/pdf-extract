@@ -6,7 +6,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 
 ## Features
 
-- **Text**: reading order (multi-column too), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text), text watermarks removed, paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
+- **Text**: reading order (multi-column too), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text), text watermarks removed, a page Docling returns empty filled from the PDF's text layer (with a warning), paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
 - **Tables**: every value comes from the PDF's own text, not from OCR or a model.
   - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows; a table going on over the page joined into one, also when a column is empty on the next page.
   - Tables Docling misses are recovered from ruling lines or from column-aligned text.
