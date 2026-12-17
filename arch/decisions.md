@@ -135,7 +135,7 @@ MinerU was rejected for the pipeline for two reasons: the AGPL-3 licence and its
 - MinerU lives in its own environment (`.mineru`, Python 3.12) and is called as a separate program (`mineru-kit parse -f zip`). Its model runtimes therefore never touch the Docling and PaddleOCR dependencies.
 - Rule 5 still holds. The UI never passes `--remote`, and it sets `MINERU_TELEMETRY_DISABLED=1` and `MINERU_UPDATE_CHECK_ENABLED=false` (no PyPI version check).
 - MinerU's table values come from its models, not from the PDF's text layer, so they do not meet R1 (values from the PDF itself). The UI labels them "values read by MinerU models". For Both jobs it compares the two engines' tables, and it calls only the text-layer check a verification. Agreement between the engines is not proof.
-- Version in use: MinerU 4.4.6 (pinned in the README and `ui/NOTES.md`; written into every MinerU `document.json`).
+- Version in use: MinerU 4.4.6 (pinned in the README; written into every MinerU `document.json`).
 
 ## Licence note
 

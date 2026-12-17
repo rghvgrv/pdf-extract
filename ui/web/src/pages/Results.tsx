@@ -222,7 +222,7 @@ function useData(id: string, path: string) {
 type Go = (n: number, flash?: Box[]) => void;
 
 // Spans are in grid coordinates; grid rows and data rows can differ (joined wrapped lines, removed
-// group rows, an added Group column), so the marks are approximate, never exact (ui/NOTES.md, M1).
+// group rows, an added Group column), so the marks are approximate, never exact.
 function spanMarks(d: DataFile | null) {
   const marks = new Set<string>();
   for (const [r, c, rs, cs] of d?.spans ?? []) {
