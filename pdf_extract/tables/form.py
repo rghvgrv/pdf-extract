@@ -60,6 +60,52 @@ def _piece(lines, bbox, how):
             "spans": [], "gridHeaderRows": 0}
 
 
+def fill_in_fields(page, wm, fills, hsegs, covered=()):
+    """[(Rect, piece)] of fill-in forms printed as text: a short label, its value
+    typed on a line drawn after it ("Type: ___Cat___", "Housebroken? ______").
+    Such fields one under another in a column make a Field | Value table; a label
+    seen again starts the next one (a second animal, a second person)."""
+    words = table_words(page, page.rect, wm, fills)
+    fields = []                                     # (label x, y, label, value, Rect, size, line x)
+    for y, a, b in hsegs:
+        if b - a < 20:
+            continue
+        on = [w for w in words if a <= (w.rect.x0 + w.rect.x1) / 2 <= b
+              and w.rect.y1 - 0.45 * w.rect.height <= y <= w.rect.y1 + 3]
+        row = [w for w in words if w not in on and w.rect.y0 < y < w.rect.y1 + 3]   # same baseline
+        left = [w for w in row if w.rect.x1 <= a + 1]
+        if not left or any(b - 1 < w.rect.x0 < b + 2 * w.size for w in row):
+            continue                                # no label, or text runs on after the line
+        x0, x1, ws = phrases(sorted(left, key=lambda w: w.rect.x0))[-1]
+        label = " ".join(w.text for w in ws)
+        if a - x1 > 2 * ws[-1].size or not label[0].isalnum() or not _label_like(label):
+            continue
+        value = " ".join(w.text for ln in text_lines(on) for w in ln)
+        rect = pymupdf.Rect(x0, min(w.rect.y0 for w in ws + on), b, y + 1)
+        if not any(pymupdf.Rect(c).contains(rect) for c in covered):
+            fields.append((x0, y, label, value, rect, ws[-1].size, a))
+    groups = []
+    for f in sorted(fields, key=lambda f: f[1]):
+        g = next((g for g in groups if abs(g[-1][0] - f[0]) <= 3 and 0 < f[1] - g[-1][1] <= 2.5 * f[5]
+                  and f[2] not in {x[2] for x in g}), None)
+        if g is None:
+            groups.append([f])
+        else:
+            g.append(f)
+    out = []
+    for g in groups:
+        if len(g) < 2:
+            continue
+        box = pymupdf.Rect(g[0][4])
+        for f in g[1:]:
+            box |= f[4]
+        t = _piece([[[label, value, x0, vx]] for x0, _, label, value, _, _, vx in g], box,
+                   "fill-in fields: a short label, its value on a line drawn after it")
+        t["method"] = "fill-in fields (values on drawn lines)"
+        out.append((box, t))
+    return out
+
+
 def read_form(page, page_no, box, ctx):
     """The pieces of a form in reading order, or None when the box is not a
     form: it needs a field block and a table section between full-width rules."""
