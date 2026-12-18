@@ -271,12 +271,16 @@ def build_grid(box, words, segs, cols=None):
                     group_left[c] = min(group_left.get(c, a), a)
             aligned = all(a >= group_left.get(col_of((a + b) / 2), a) - 2 for a, b, _ in phrases(lines[k]))
             line_h = boxes[k][1] - boxes[k][0]
+            above_sizes = [w.size for w in lines[k - 1] if col_of((w.rect.x0 + w.rect.x1) / 2) in mine]
             if not ruled_between and not spans_above and continues_cells and aligned and \
                     same_look(styles_by_line[k], styles_by_line[k - 1]):
                 if wrap_max is not None and gaps[k - 1] <= wrap_max and gaps[k - 1] <= 0.1 * line_h:
                     join = True
                 elif 0 not in mine and 0 in group_cols:
                     join = True              # first column empty, the rest continues cells above
+                elif above_sizes and gaps[k - 1] <= 0.5 * (prev[1] - prev[0]) \
+                        and max(w.size for w in lines[k]) <= 0.75 * min(above_sizes):
+                    join = True              # small print right under its cell ("Email ID: ...")
                 elif len(mine) <= max(1, n_cols // 2):
                     open_lines += 1          # mostly empty: might be a wrapped line, left for the meaning step
             if join:

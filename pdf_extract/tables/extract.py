@@ -12,7 +12,7 @@ from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import CAPTION_START_RE
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
-from pdf_extract.tables.form import read_form
+from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
 from pdf_extract.tables.merge import continues_on, may_continue, merge_tables, page_part
 from pdf_extract.tables.recover import (include_header_above, side_by_side, table_footnotes, text_tables)
@@ -189,10 +189,45 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
     # tables without a full grid Docling read as text or as a picture: the
     # table is put where its first piece of text was, the text taken out
     marker = 0
+
+    def place(t, rb, page_no, note, what):
+        """t takes the place of Docling's text items inside rb (or of a picture over rb)."""
+        nonlocal marker
+        inside, picture = [], None
+        for item, _ in walk(doc):
+            p, r = item_rect(item, doc)
+            if p != page_no or r is None:
+                continue
+            if isinstance(item, PictureItem) and overlap_share(r, rb) >= 0.8:
+                picture = picture or item
+            elif not isinstance(item, (PictureItem, TableItem)) and rb.contains(
+                    pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
+                inside.append(item)
+        sibling = inside[0] if inside else picture
+        if sibling is None:
+            return
+        marker += 1
+        key = f"RECOVEREDTABLE{marker}X"
+        doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=key, after=sibling is picture,
+                        prov=sibling.prov[0] if sibling.prov else None)
+        if inside:
+            doc.delete_items(node_items=inside)
+        covered.setdefault(page_no, []).append(rb)
+        replaced[id(t)] = len(replacements)
+        replacements.append((key, (t["title"] + "\n\n" if t["title"] else "")
+                             + table_to_markdown(t["columns"], t["rows"])
+                             + "".join("\n\n" + n for n in t["notes"]), what))
+        t.update(source="pdf-text", note=note, page=page_no,
+                 pageEnd=page_no, top=rb.y0, caption=t["title"], mergedParts=1, itemId=None, followsId=None)
+        pieces.append(t)
+
     for page_no in range(1, len(pdf) + 1):
         if page_no in scanned:
             continue
         page = pdf[page_no - 1]
+        info = page_info(page_no)
+        for rb, t in fill_in_fields(page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, [])):
+            place(t, rb, page_no, "a fill-in form's fields", f"the fill-in fields on page {page_no}")
         for rb in text_tables(page, wm, page_info(page_no)["fills"], covered.get(page_no, [])):
             if any(overlap_share(rb, c) >= 0.3 for c in covered.get(page_no, [])):
                 continue
@@ -203,34 +238,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                 continue
             if t is None or len(t["columns"]) < 3 or len(t["rows"]) < 2:
                 continue
-            inside, picture = [], None
-            for item, _ in walk(doc):
-                p, r = item_rect(item, doc)
-                if p != page_no or r is None:
-                    continue
-                if isinstance(item, PictureItem) and overlap_share(r, rb) >= 0.8:
-                    picture = picture or item
-                elif not isinstance(item, (PictureItem, TableItem)) and rb.contains(
-                        pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
-                    inside.append(item)
-            sibling = inside[0] if inside else picture
-            if sibling is None:
-                continue
-            marker += 1
-            key = f"RECOVEREDTABLE{marker}X"
-            doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=key, after=sibling is picture,
-                            prov=sibling.prov[0] if sibling.prov else None)
-            if inside:
-                doc.delete_items(node_items=inside)
-            covered.setdefault(page_no, []).append(rb)
-            replaced[id(t)] = len(replacements)
-            replacements.append((key, (t["title"] + "\n\n" if t["title"] else "")
-                                 + table_to_markdown(t["columns"], t["rows"])
-                                 + "".join("\n\n" + n for n in t["notes"]),
-                                 f"the table read from text on page {page_no}"))
-            t.update(source="pdf-text", note="laid out as a table but not read as one by Docling", page=page_no,
-                     pageEnd=page_no, top=rb.y0, caption=t["title"], mergedParts=1, itemId=None, followsId=None)
-            pieces.append(t)
+            place(t, rb, page_no, "laid out as a table but not read as one by Docling",
+                  f"the table read from text on page {page_no}")
 
     for t in pieces:
         bbox = t["grid"].get("bbox")
