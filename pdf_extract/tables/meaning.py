@@ -56,6 +56,21 @@ def stacks_values(above, below):
                for a, b in zip(above, below) if a and b)
 
 
+def stacked_number_cells(rows):
+    """How many cells hold several numbers and nothing else ("4.50 12.00") in a
+    column where most cells hold one number: rows merged by mistake, whatever
+    merged them. A column of "1,234 (5%)" cells is not such a column."""
+    def numbers(ws):
+        return all(cell_type(w) == "number" for w in ws)
+    count = 0
+    for j in range(max((len(r) for r in rows), default=0)):
+        cells = [r[j].split() for r in rows if j < len(r) and r[j].strip()]
+        single = sum(1 for ws in cells if len(ws) == 1 and numbers(ws))
+        if single >= 2 and single >= 0.5 * len(cells):
+            count += sum(1 for ws in cells if len(ws) >= 2 and numbers(ws))
+    return count
+
+
 def _label_like(text):
     t = (text or "").strip()
     return bool(t) and len(t) <= 60 and len(t.split()) <= 7 and cell_type(t) == "text" \

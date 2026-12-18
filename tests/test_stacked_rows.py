@@ -5,7 +5,7 @@ import pymupdf
 
 from pdf_extract.tables.grid import build_grid
 from pdf_extract.tables.lines import collect_segments, page_fills
-from pdf_extract.tables.meaning import assemble, check_meaning, decide_meaning
+from pdf_extract.tables.meaning import assemble, check_meaning, decide_meaning, stacked_number_cells
 from pdf_extract.tables.merge import merge_tables
 from pdf_extract.tables.words import table_words
 
@@ -59,3 +59,12 @@ def test_page_break_merge_keeps_same_date_row_apart():
     nxt = part([list(ROWS[3])], 2)
     assert merge_tables(prev, nxt)
     assert prev["rows"] == [list(r) for r in ROWS[1:4]]
+
+
+def test_merged_amounts_are_flagged():
+    merged = [["02/03", "Coffee shop Bookstore", "4.50 12.00", "995.50 983.50"],
+              ["03/03", "Fuel", "40.00", "913.25"], ["04/03", "Rent", "800.00", "113.25"]]
+    assert stacked_number_cells(merged) == 2
+    assert stacked_number_cells([list(r) for r in ROWS[1:6]]) == 0
+    shares = [["North", "1,234 (5%)"], ["South", "2,050 (9%)"], ["East", "980 (4%)"]]
+    assert stacked_number_cells(shares) == 0           # every cell is "value (share)": not merged rows
