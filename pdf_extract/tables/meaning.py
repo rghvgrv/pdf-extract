@@ -48,6 +48,29 @@ def cell_type(value):
     return "text"
 
 
+def stacks_values(above, below):
+    """Does below put a number or date under a number or date of above, in the
+    same column? Then it is a row of its own (a second transaction on the same
+    date, a total without a label), never text wrapped from the row above."""
+    return any(cell_type(a) in ("number", "date") and cell_type(b) in ("number", "date")
+               for a, b in zip(above, below) if a and b)
+
+
+def stacked_number_cells(rows):
+    """How many cells hold several numbers and nothing else ("4.50 12.00") in a
+    column where most cells hold one number: rows merged by mistake, whatever
+    merged them. A column of "1,234 (5%)" cells is not such a column."""
+    def numbers(ws):
+        return all(cell_type(w) == "number" for w in ws)
+    count = 0
+    for j in range(max((len(r) for r in rows), default=0)):
+        cells = [r[j].split() for r in rows if j < len(r) and r[j].strip()]
+        single = sum(1 for ws in cells if len(ws) == 1 and numbers(ws))
+        if single >= 2 and single >= 0.5 * len(cells):
+            count += sum(1 for ws in cells if len(ws) >= 2 and numbers(ws))
+    return count
+
+
 def _label_like(text):
     t = (text or "").strip()
     return bool(t) and len(t) <= 60 and len(t.split()) <= 7 and cell_type(t) == "text" \
@@ -417,6 +440,12 @@ def check_meaning(reply, grid, rules):
                 raise ValueError(f"R{r + 1} can't continue a row above it")
             if grid.rows_from == "lines":
                 raise ValueError(f"R{r + 1}: the PDF draws a line between these rows")
+            texts = [[""] * grid.n_cols for _ in range(2)]
+            for c in grid.cells:
+                if c.words and c.row in (r - 1, r):
+                    texts[c.row - r + 1][c.col] = c.text
+            if stacks_values(*texts):
+                raise ValueError(f"R{r + 1} has a number or date under one of R{r}: a row of its own")
             cont.append(r)
         groups = []
         for v in reply.get("groupRows") or []:     # (not answered: the rules' headings stand)

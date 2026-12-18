@@ -13,6 +13,7 @@ from pdf_extract.cleanup import CAPTION_START_RE
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
+from pdf_extract.tables.meaning import stacked_number_cells
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
 from pdf_extract.tables.merge import continues_on, may_continue, merge_tables, page_part
 from pdf_extract.tables.recover import (include_header_above, side_by_side, table_footnotes, text_tables)
@@ -311,4 +312,10 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             continue
         seen[key] = t
         unique.append(t)
+    for t in unique:
+        n = stacked_number_cells(t["rows"])
+        if n:
+            t["flags"].append(f"{plural(n, 'cell')} with several numbers in a column of single numbers"
+                              " - rows may be merged")
+            t["confidence"] = "low"
     return unique, replacements

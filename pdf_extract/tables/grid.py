@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from pdf_extract.config import TABLE_COL_GAP, TABLE_GAP_NOISE, VECTOR_COVER
 from pdf_extract.tables.lines import _coverage
+from pdf_extract.tables.meaning import stacks_values
 from pdf_extract.tables.words import _line_box, crosses, line_style, phrases, text_lines, words_text
 
 
@@ -220,6 +221,14 @@ def build_grid(box, words, segs, cols=None):
     def filled(line):
         return {col_of((a + b) / 2) for a, b, _ in phrases(line)}
 
+    def col_texts(lns):
+        out = [""] * (len(col_x) - 1)
+        for ln in lns:
+            for a, b, ws in phrases(ln):
+                j = col_of((a + b) / 2)
+                out[j] = f"{out[j]} {' '.join(w.text for w in ws)}".strip()
+        return out
+
     # ---- rows: drawn lines when (almost) every band between them holds one
     # text line; otherwise text lines, wrapped lines joined to their row
     bands = [y_top] + inner_h + [y_bottom]
@@ -273,7 +282,8 @@ def build_grid(box, words, segs, cols=None):
             line_h = boxes[k][1] - boxes[k][0]
             above_sizes = [w.size for w in lines[k - 1] if col_of((w.rect.x0 + w.rect.x1) / 2) in mine]
             if not ruled_between and not spans_above and continues_cells and aligned and \
-                    same_look(styles_by_line[k], styles_by_line[k - 1]):
+                    same_look(styles_by_line[k], styles_by_line[k - 1]) and \
+                    not stacks_values(col_texts(lines[i] for i in groups[-1]), col_texts([lines[k]])):
                 if wrap_max is not None and gaps[k - 1] <= wrap_max and gaps[k - 1] <= 0.1 * line_h:
                     join = True
                 elif 0 not in mine and 0 in group_cols:

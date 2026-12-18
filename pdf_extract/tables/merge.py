@@ -4,6 +4,7 @@ import re
 from pdf_extract.config import SPLIT_ROW_FIRST_COL_FILL
 from pdf_extract.text import normalize_text
 from pdf_extract.tables.output import CONFIDENCE_ORDER
+from pdf_extract.tables.meaning import stacks_values
 
 
 def _data_columns(t):
@@ -93,7 +94,8 @@ def merge_tables(prev, nxt):
     if rows and prev["rows"]:
         first = rows[0]
         key_fill = sum(1 for r in prev["rows"] if r and r[0]) / len(prev["rows"])
-        if not first[0] and any(first[1:]) and key_fill >= SPLIT_ROW_FIRST_COL_FILL:
+        if not first[0] and any(first[1:]) and key_fill >= SPLIT_ROW_FIRST_COL_FILL \
+                and not stacks_values(prev["rows"][-1], first):
             prev["rows"][-1] = [f"{a} {b}".strip() for a, b in zip(prev["rows"][-1], first)]
             rows = rows[1:]      # a split row joined: it counts for the part above
     start = len(prev["rows"])
