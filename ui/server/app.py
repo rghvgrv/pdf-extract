@@ -37,8 +37,6 @@ PASSWORD_MESSAGE = "the PDF is password protected - remove the password and run 
 
 def inspect_pdf(name, data):
     """(pages, scanned pages) of an upload, or 422 with a clear message."""
-    if not data.startswith(b"%PDF-"):
-        raise HTTPException(422, f"{name}: not a PDF file (it does not start with %PDF-)")
     if len(data) > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(422, f"{name}: larger than {config.MAX_UPLOAD_MB} MB")
     try:

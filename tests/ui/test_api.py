@@ -13,6 +13,7 @@ import pytest
 from pdf_extract import config as pconfig
 from ui import config
 from tests.ui.helpers import EMBEDDED, events, upload, wait
+from ui.server.app import inspect_pdf
 
 
 def sse(client, job_id, last=None):
@@ -95,9 +96,16 @@ def test_killed_worker_fails_job_and_queue_continues(client):
     assert wait(client, second["id"])["status"] == "done"
 
 
+def test_pdf_with_bytes_before_its_header_is_accepted():
+    # some exporters put bytes before %PDF-; readers look for it in the first 1024 bytes
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "hello")
+    assert inspect_pdf("x.pdf", b"\xac\xed\x00\x05ur\x00\x13[Ljava.lang.Object;" + doc.tobytes())[0] == 1
+
+
 def test_bad_uploads_get_422(client, tmp_path, monkeypatch):
     r = client.post("/api/jobs", files=[("files", ("x.pdf", b"hello", "application/pdf"))])
-    assert r.status_code == 422 and "not a PDF" in r.text
+    assert r.status_code == 422 and "cannot be read" in r.text
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), "secret")
     locked = tmp_path / "locked.pdf"
