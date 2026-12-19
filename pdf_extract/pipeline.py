@@ -240,7 +240,9 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             for old, new, which in replacements:
                 for n, md in pages_md.items():
                     if old and md.count(old) == 1:
-                        pages_md[n] = md.replace(old, new)
+                        # a table left out takes its blank line with it
+                        gap = "\n\n" if not new and old + "\n\n" in md else ""
+                        pages_md[n] = md.replace(old + gap, new)
                         break
                 else:
                     run.warn(f"{which}: our reading could not be put into document.md (Docling's text "
