@@ -35,7 +35,7 @@ def table_footnotes(page, bbox, wm, fills):
 # Every table of the PDF
 # ----------------------------------------------------------------------
 
-def include_header_above(page, box, wm, fills=None):
+def include_header_above(page, box, wm, fills=None, hsegs=()):
     """Docling's box often starts one line too low, leaving the header row out.
     Up to 2 lines right above it are taken in when they have text in several
     places (column names do; a heading or a paragraph line doesn't)."""
@@ -52,6 +52,11 @@ def include_header_above(page, box, wm, fills=None):
     for ln in sorted(lines, key=lambda ln: -_line_box(ln)[1]):
         y0, y1 = _line_box(ln)
         if top - y1 > max(1.2 * (y1 - y0), 8) or len(phrases(ln)) < 2:
+            break
+        # a rule at the line's mid-height ("---- Cut ---- Cut Here ----"): a separator
+        x0, x1 = min(w.rect.x0 for w in ln), max(w.rect.x1 for w in ln)
+        q = (y1 - y0) / 4
+        if any(y0 + q < y < y1 - q and min(b, x1) > max(a, x0) for y, a, b in hsegs):
             break
         box = pymupdf.Rect(box.x0, min(box.y0, y0 - 1), box.x1, box.y1)
         top, added = y0, added + 1

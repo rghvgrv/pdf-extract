@@ -75,11 +75,14 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             m = TABLE_REGION_MARGIN
             box = pymupdf.Rect(rect.x0 - m, rect.y0 - m, rect.x1 + m, rect.y1 + m)
             # Docling's box can cut a ruled table short: take the whole ruled area
+            frames = []
             for comp in page_info(page_no)["ruled"]:
                 rb = ruled_box(comp)
                 if overlap_share(rb, box) >= 0.5 and rb.get_area() <= 4 * max(box.get_area(), 1.0):
                     box |= rb + (-1, -1, 1, 1)
-            box, header_lines = include_header_above(page, box, wm, page_info(page_no)["fills"])
+                    frames.append(rb)
+            box, header_lines = include_header_above(page, box, wm, page_info(page_no)["fills"],
+                                                     page_info(page_no)["segs"]["h"])
             covered.setdefault(page_no, []).append(box)
             try:
                 form = read_form(page, page_no, box, ctx)       # a payslip: field blocks and tables
@@ -97,6 +100,13 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                     found = [(b, read_table(page, page_no, b, ctx)) for b in boxes]
                 beside = [(b, x) for b, x in found[1:] if x is not None]   # a table next to the first
                 t = found[0][1] if found[0][1] is not None else (beside.pop(0)[1] if beside else None)
+                if t is not None and not form and frames:
+                    # Docling's text in the part of the frame its box left out: read into the table now
+                    own = {id(it) for it in texts_in(doc, page_no, rect + (-m, -m, m, m))}
+                    gone = {id(it): it for rb in frames for it in texts_in(doc, page_no, rb + (-1, -1, 1, 1))
+                            if id(it) not in own}
+                    if gone:
+                        doc.delete_items(node_items=list(gone.values()))
                 if t is not None and header_lines:
                     t["layout"]["evidence"].insert(0, f"{plural(header_lines, 'line')} right above Docling's "
                                                       "box taken in (header row)")
@@ -307,6 +317,18 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         # the same table printed again; under another caption it is a table of its own
         key = json.dumps([normalize_text(t["caption"] or ""), [normalize_text(c) for c in t["columns"]],
                           [[normalize_text(c) for c in r] for r in t["rows"]]])
+        # one ruled frame round a whole form: every Docling box on it grows to that
+        # frame, so the same grid (or a part of it) is read again - left out, here
+        # and in document.md
+        box = t["grid"].get("bbox")
+        k = replaced.get(t["itemId"] if t["itemId"] is not None else id(t))
+        if box and k is not None and t["page"] == t["pageEnd"] and any(
+                u["page"] == t["page"] and u["grid"].get("bbox")
+                and overlap_share(box, u["grid"]["bbox"]) >= 0.95
+                and pymupdf.Rect(box).get_area() <= pymupdf.Rect(u["grid"]["bbox"]).get_area()
+                for u in unique):
+            replacements[k] = (replacements[k][0], "", replacements[k][2])
+            continue
         if key in seen:
             seen[key].setdefault("alsoOnPages", []).append(t["page"])
             continue

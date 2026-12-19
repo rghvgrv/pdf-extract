@@ -71,9 +71,19 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             if original.needs_pass:
                 raise RuntimeError(
                     "the PDF is password protected - remove the password and run again")
+            # a /Rotate page keeps its words sideways in page space: turn it
+            # upright first, or every table comes out transposed
+            turned = [page for page in original if page.rotation]
+            for page in turned:
+                page.remove_rotation()
+            src = pdf_path
+            if turned:
+                src = paths["out"] / "upright.pdf"
+                original.save(src)
+                run.info(f"{plural(len(turned), 'rotated page')} turned upright")
             facts = pdf_facts(original, pdf_path, paths["attachments"], run)
         scanned = facts["scannedPages"]
-        work_path, scan_report = prepare_scans(pdf_path, scanned, paths["out"] / "scans_cleaned.pdf",
+        work_path, scan_report = prepare_scans(src, scanned, paths["out"] / "scans_cleaned.pdf",
                                                models, settings, run)
         do_ocr = settings.docling_ocr == "on" or (
             settings.docling_ocr == "auto" and bool(scanned))
@@ -353,7 +363,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
     }
     save_json(paths["out"] / "document.json", result)
     try:                                            # rebuilt.pdf and rebuild.json: the PDF made again from the data
-        rebuilt = rebuild_and_compare(pdf_path, paths["out"])
+        rebuilt = rebuild_and_compare(src, paths["out"])
         log(f"   rebuilt       {rebuilt['score']}% of the words in place (rebuild.json)")
     except Exception as ex:
         log(f"   rebuilt       failed: {type(ex).__name__}: {ex}")

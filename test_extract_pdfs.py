@@ -17,7 +17,7 @@ from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.merge import continues_on
 from pdf_extract.tables.output import TABLE_CHUNK_CHARS, table_chunks
 from pdf_extract.tables.read import read_table
-from pdf_extract.tables.recover import table_footnotes
+from pdf_extract.tables.recover import include_header_above, table_footnotes
 from pdf_extract.text import fit_tokens, token_estimate
 from pdf_extract.watermarks import detect_watermarks, trim_residue
 
@@ -423,6 +423,23 @@ def test_payslip_form():
             assert read_form(p, 1, rb + (-1, -1, 1, 1), ctx2) is None
 
 
+def test_cut_line_not_header():
+    """A '--- Cut --- Cut Here ---' line right above a table (a rule through its
+    middle) is a separator, not a header row taken in from above."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=300)
+    for x, s in ((80, "Cut"), (300, "Cut"), (500, "Cut Here")):
+        page.insert_text((x, 100), s)
+    for a, b in ((20, 70), (110, 290), (330, 490)):
+        page.draw_line((a, 97), (b, 97), dashes="[5 3] 0")
+    for i, y in enumerate((120, 135)):
+        for x, s in ((40, f"A{i}"), (250, f"B{i}"), (450, f"C{i}")):
+            page.insert_text((x, y), s)
+    box = pymupdf.Rect(30, 108, 560, 140)
+    assert include_header_above(page, box, None)[1] == 1        # without the rule: taken in
+    assert include_header_above(page, box, None, None, collect_segments(page)["h"])[1] == 0
+
+
 if __name__ == "__main__":
     test_cut_json()
     test_watermark_residue()
@@ -435,4 +452,5 @@ if __name__ == "__main__":
     test_continuation_needs_same_caption()
     test_invoice_lines_not_field_list()
     test_payslip_form()
+    test_cut_line_not_header()
     print("all checks passed")
