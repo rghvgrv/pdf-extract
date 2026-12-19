@@ -1,22 +1,69 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 
-export function Dialog({ title, children, actions, onClose }: {
-  title: string; children: ReactNode; actions: ReactNode; onClose: () => void;
+// a question asked in place, next to what it is about: no popup
+export function Confirm({ children, yes, no = "Keep", danger = true, onYes, onNo, testid }: {
+  children: ReactNode; yes: string; no?: string; danger?: boolean; onYes: () => void; onNo: () => void; testid?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-  }, []);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => first.current?.focus(), []);
   return (
-    <dialog ref={ref} className="dialog" aria-labelledby="dialog-title"
-      onCancel={(e) => { e.preventDefault(); onClose(); }}>
-      <h2 id="dialog-title">{title}</h2>
-      <div className="dialog-body">{children}</div>
-      <div className="dialog-actions">{actions}</div>
-    </dialog>
+    <div className="confirm" role="group" aria-label={yes} data-testid={testid}
+      onKeyDown={(e) => { if (e.key === "Escape") onNo(); }}>
+      <div className="confirm-text">{children}</div>
+      <div className="confirm-actions">
+        <button type="button" ref={first} className={danger ? "danger" : "primary"} onClick={onYes}>{yes}</button>
+        <button type="button" onClick={onNo}>{no}</button>
+      </div>
+    </div>
   );
 }
+
+// one pipeline node. state: done / running / stopping / waiting / skipped / failed / cancelled (a run),
+// on / off / always (the builder)
+export interface PipeNode { step: number; name: string; meta?: ReactNode; tag?: string; state: string;
+  optional?: boolean; selected?: boolean; onClick?: () => void; label?: string }
+
+export function Pipeline({ nodes, start, end, label, compact }: {
+  nodes: PipeNode[]; start?: ReactNode; end?: ReactNode; label: string; compact?: boolean;
+}) {
+  return (
+    <div className={`pipeline-scroll ${compact ? "compact" : ""}`}>
+      <ol className="pipeline" aria-label={label}>
+        {start && <li className="pipe-end start">{start}</li>}
+        {nodes.map((n, i) => {
+          const prev = nodes[i - 1];
+          // lit once the run got past the previous stage (a skipped stage is passed too)
+          const lit = i === 0 ? !!start : prev.state === "done" || (prev.state === "skipped" && n.state === "done");
+          const body = (
+            <>
+              <span className="pipe-dot" aria-hidden>
+                {n.state === "done" ? <Tick /> : n.state === "failed" ? "!" : n.step}
+              </span>
+              <span className="pipe-name">{n.name}</span>
+              {n.meta != null && <span className="pipe-meta">{n.meta}</span>}
+              {n.tag && <span className={`pipe-tag ${n.state}`}>{n.tag}</span>}
+            </>
+          );
+          return (
+            <li key={n.step} className={`pipe-node ${n.state} ${n.optional ? "optional" : ""} ${n.selected ? "selected" : ""}
+              ${lit ? "lit" : ""}`} data-testid={`stage-${n.step}`}>
+              {n.onClick ? (
+                <button type="button" className="pipe-hit" onClick={n.onClick} aria-pressed={n.selected}
+                  aria-label={n.label}>{body}</button>
+              ) : <div className="pipe-hit">{body}</div>}
+            </li>
+          );
+        })}
+        {end && <li className="pipe-end finish">{end}</li>}
+      </ol>
+    </div>
+  );
+}
+
+const Tick = () => (
+  <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden><path d="M5 11.5l4 4 8-9" fill="none"
+    stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+);
 
 export function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);

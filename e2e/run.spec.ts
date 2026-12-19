@@ -20,18 +20,27 @@ async function cancelAll(request: APIRequestContext) {
   }
 }
 
-const esc = (t: string) => t.replace(/[()+]/g, "\\$&");
-
 async function openSetup(page: Page) {
   await page.goto("/");
   await page.getByText("More options").click();
   await expect(page.getByTestId("models")).toBeVisible({ timeout: 60_000 });
 }
 
-async function startRun(page: Page, files: string[], preset = "Quick (no AI)") {
+// the two model stages of the pipeline builder: select the node, then set its switch
+const SWITCHES = { vision: "Images + charts", llm: "Analysis" } as const;
+async function setStage(page: Page, key: keyof typeof SWITCHES, on: boolean) {
+  await page.getByTestId("stage-" + (key === "vision" ? 4 : 6)).getByRole("button").click();
+  const sw = page.getByTestId("stage-detail").getByRole("switch");
+  await expect(page.getByTestId("stage-detail").locator("h2")).toHaveText(SWITCHES[key]);
+  if ((await sw.getAttribute("aria-checked")) !== String(on)) await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", String(on));
+}
+
+// Quick (no AI): both model stages off
+async function startRun(page: Page, files: string[]) {
   await openSetup(page);
   await page.getByTestId("file-input").setInputFiles(files);
-  await page.locator(".preset").filter({ has: page.locator("strong", { hasText: new RegExp(`^${esc(preset)}$`) }) }).click();
+  for (const k of ["vision", "llm"] as const) await setStage(page, k, false);
   await page.getByRole("button", { name: /^Extract/ }).click();
 }
 
@@ -52,13 +61,18 @@ test("Quick run of sample-tables reaches 100 % with 29 tables", async ({ page })
   await expect(page.getByTestId("tiles-tables")).toContainText("29");
   await expect(page.getByTestId("job-status")).toHaveText("Done");
   await expect(page.getByTestId("progress-label")).not.toContainText(/stage|step \d/i);   // plain words only
+  for (const step of [1, 2, 3, 4, 5, 7]) await expect(page.getByTestId(`stage-${step}`)).toHaveClass(/done/);
+  await expect(page.getByTestId("stage-6")).toHaveClass(/skipped/);                      // no summary in Quick
 });
 
 test("Results: 29 table cards, Go to page moves the viewer", async ({ page, request }) => {
   const doc = await (await request.get(`/api/jobs/${sampleJob}/document`)).json();
   const tablePage = parseInt(String(doc.tables[0].pages), 10);
   await page.goto(`/jobs/${sampleJob}/results`);
-  await page.getByRole("tab", { name: /Tables/ }).click();
+  // the pipeline strip says what each stage found; its Tables node opens the Tables tab
+  await expect(page.getByTestId("stage-3")).toContainText("29 tables");
+  await page.getByTestId("stage-3").getByRole("button").click();
+  await expect(page.getByRole("tab", { name: /Tables/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("table-card")).toHaveCount(29);
   const pages = doc.file.pageCount as number;
   const away = tablePage === pages ? 1 : pages;              // first scroll somewhere else
@@ -100,9 +114,18 @@ test("Cancel from the UI, then Retry", async ({ page, request }) => {
   await startRun(page, [EMBEDDED]);
   await expect(page.getByTestId("job-status")).toHaveText("Running", { timeout: 60_000 });
   const first = jobId(page);
+  // asked in place, not in a popup; Escape and Keep running leave it running
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("dialog")).toContainText("Files from finished steps are kept.");
+  const ask = page.getByTestId("confirm-cancel");
+  await expect(ask).toContainText("Files from finished steps are kept.");
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await ask.getByRole("button", { name: "Keep running" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId("job-status")).toHaveText("Running");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Cancel extraction" }).click();
   const busy = page.getByRole("button", { name: "Cancelling…" });
   await expect(busy).toBeVisible();
@@ -140,10 +163,13 @@ test("Setup panel shows the configured models and no model selector", async ({ p
   await expect(page.getByRole("textbox", { name: /model/i })).toHaveCount(0);
 });
 
-test("Memory dialog: use the suggested preset, or start anyway", async ({ page, request }) => {
+test("Not enough memory: said in place; use the suggested preset, or start anyway", async ({ page, request }) => {
   await fakeMemory(request, 3.0);
   await startRun(page, [EMBEDDED]);
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByTestId("conflict");
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Extract/ })).toBeDisabled();   // answer the callout first
   await expect(dialog).toContainText("About 3 GB is free; Quick (no AI) needs about 3.5 GB");
   await dialog.getByRole("button", { name: /^Use Quick \(no AI\) without/ }).click();
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
@@ -154,7 +180,7 @@ test("Memory dialog: use the suggested preset, or start anyway", async ({ page, 
   await cancelAll(request);
 
   await startRun(page, [EMBEDDED]);
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByTestId("conflict")).toBeVisible();
   await page.getByRole("button", { name: "Start anyway" }).click();
   await expect(page).toHaveURL(/\/jobs\/[0-9a-f]{32}$/);
   expect((await (await request.get(`/api/jobs/${jobId(page)}`)).json()).forced).toBe(true);
@@ -178,7 +204,7 @@ test("A low-memory event shows the amber banner", async ({ page, request }) => {
   await cancelAll(request);
 });
 
-test("Ollama stopped: the page says so and only Quick (no AI) can be chosen", async ({ page }) => {
+test("Ollama stopped: the page says so and the model stages cannot be switched on", async ({ page }) => {
   await page.route("**/api/setup", async (route) => {
     const res = await route.fetch();
     const s = await res.json();
@@ -189,8 +215,71 @@ test("Ollama stopped: the page says so and only Quick (no AI) can be chosen", as
   });
   await openSetup(page);
   await expect(page.getByTestId("ollama-state")).toHaveText("not running", { timeout: 60_000 });
-  await expect(page.getByText("only Quick (no AI) can be used")).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^Quick \(no AI\)/ })).toBeEnabled();
-  await expect(page.getByRole("radio", { name: /^With summary/ })).toBeDisabled();
-  await expect(page.getByRole("radio", { name: /^Full \(AI/ })).toBeDisabled();
+  await expect(page.getByText("Images + charts and Analysis cannot be switched on")).toBeVisible();
+  for (const step of [4, 6]) {
+    await expect(page.getByTestId(`stage-${step}`)).toContainText("Off");
+    await page.getByTestId(`stage-${step}`).getByRole("button").click();
+    const sw = page.getByTestId("stage-detail").getByRole("switch");
+    await expect(sw).toBeDisabled();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByTestId("stage-detail")).toContainText("Not available: needs Ollama, which is not running");
+  }
+  await page.getByTestId("stage-3").getByRole("button").click();
+  await expect(page.getByTestId("stage-detail")).toContainText("Always runs");
+});
+
+test("Pipeline builder: the model switches pick the preset sent to the server", async ({ page }) => {
+  await page.route("**/api/setup", async (route) => {        // Ollama and both models there, whatever this machine has
+    const res = await route.fetch();
+    const s = await res.json();
+    s.ollama = { ...s.ollama, running: true };
+    s.models.text.installed = s.models.vision.installed = true;
+    s.recommended.preset = "fast";
+    await route.fulfill({ response: res, json: s });
+  });
+  const sent: any[] = [];
+  await page.route("**/api/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push(JSON.parse(/name="settings"\r\n\r\n([^\r]*)/.exec(route.request().postData() || "")![1]));
+    await route.fulfill({ status: 422, json: { detail: "not sent: test" } });
+  });
+  await openSetup(page);
+  const cases: [boolean, boolean, string, object][] = [
+    [false, false, "fast", {}], [false, true, "standard", {}], [true, true, "full", {}], [true, false, "fast", { vision: true }]];
+  for (const [vision, llm, preset, overrides] of cases) {
+    await page.getByTestId("file-input").setInputFiles([EMBEDDED]);
+    await setStage(page, "vision", vision);
+    await setStage(page, "llm", llm);
+    await expect(page.getByTestId("stage-4")).toContainText(vision ? "On" : "Off");
+    await expect(page.getByTestId("stage-6")).toContainText(llm ? "On" : "Off");
+    await page.getByRole("button", { name: /^Extract/ }).click();
+    await expect(page.getByText("not sent: test")).toBeVisible();
+    expect(sent.at(-1)).toEqual({ preset, overrides, force: false });
+    await page.getByRole("button", { name: /^Remove / }).click();
+  }
+});
+
+test("History: Delete asks in the row, Keep leaves the run, Delete removes it", async ({ page, request }) => {
+  const r = await request.post("/api/jobs", {
+    multipart: {
+      files: { name: "to-delete.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(EMBEDDED) },
+      settings: JSON.stringify({ preset: "fast", overrides: { clean_scans: false }, force: true }),
+    },
+  });
+  const job = (await r.json())[0];
+  await request.post(`/api/jobs/${job.id}/cancel`);
+  await expect.poll(async () => (await (await request.get(`/api/jobs/${job.id}`)).json()).status,
+    { timeout: 60_000 }).toBe("cancelled");
+  await page.goto("/jobs");
+  const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: "to-delete.pdf" }) });
+  await row.getByRole("button", { name: "Delete" }).click();
+  const ask = page.getByTestId("confirm-delete");
+  await expect(ask).toContainText("Delete this run?");
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await ask.getByRole("button", { name: "Keep" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("link", { name: "to-delete.pdf" })).toHaveCount(0);
 });
