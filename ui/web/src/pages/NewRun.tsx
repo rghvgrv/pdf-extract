@@ -17,6 +17,10 @@ const SWITCH: Record<number, { key: keyof Optional; label: string }> = {
 };
 
 // the switches are the presets: none = fast, analysis = standard, both = full, vision alone = fast + vision
+const MODES: { preset: string; o: Optional; hint: string }[] = [
+  { preset: "fast", o: { vision: false, llm: false }, hint: "Text, tables, vector charts" },
+  { preset: "standard", o: { vision: false, llm: true }, hint: "+ summary and key facts" },
+  { preset: "full", o: { vision: true, llm: true }, hint: "+ pictures and image charts" }];
 const presetOf = (o: Optional) => (o.llm ? (o.vision ? "full" : "standard") : "fast");
 const extraOf = (o: Optional): Partial<Settings> => (o.vision && !o.llm ? { vision: true } : {});
 const optionalOf = (preset: string): Optional => ({ vision: preset === "full", llm: preset !== "fast" });
@@ -99,6 +103,11 @@ export default function NewRun() {
       return next;
     });
   };
+  const pick = (o: Optional) => {
+    setWanted(o);
+    setOverrides({});
+    setConflict(null);
+  };
   const flip = (key: keyof Optional) => {
     setWanted((w) => w && { ...w, [key]: !on![key] });
     setOverrides({});           // as choosing another preset did: More options start again from the stages
@@ -120,8 +129,10 @@ export default function NewRun() {
         setFiles((old) => old.filter((x) => x.file !== p.file));
       } catch (e) {
         const d = e instanceof ApiError ? e.detail : null;
+        // only a plain preset is swapped without asking: with overrides (vision alone, More options) the
+        // server's suggestion can switch on a model that was off, so the callout asks
         if (e instanceof ApiError && e.status === 409 && d?.suggested_preset && !Object.keys(d.suggested_overrides || {}).length
-            && d.suggested_preset !== body.preset) {
+            && d.suggested_preset !== body.preset && !Object.keys(body.overrides).length) {
           notice = `Not enough free memory for ${presetName(body.preset)}: ${presetName(d.suggested_preset)} was used.`;
           return submit(list.slice(i), { ...body, preset: d.suggested_preset, overrides: {} }, created, notice, reused);
         }
@@ -163,6 +174,19 @@ export default function NewRun() {
         <div>
           <p className="eyebrow">New run · nothing leaves this computer</p>
           <h1>Build the pipeline, drop the PDFs</h1>
+        </div>
+        <div className="modes" role="group" aria-label="Mode">
+          {MODES.map((m) => {
+            const why = (m.o.llm && needs("llm", setup)) || (m.o.vision && needs("vision", setup));
+            return (
+              <button type="button" key={m.preset} data-testid={`mode-${m.preset}`}
+                aria-pressed={!!on && on.vision === m.o.vision && on.llm === m.o.llm}
+                disabled={!on || !!why} onClick={() => pick(m.o)}>
+                <strong>{presetName(m.preset)}</strong>
+                <span>{why ? `Off: ${why}` : m.hint}</span>
+                {presets && <span className="num">{presets[m.preset].estimate_gb} GB</span>}
+              </button>);
+          })}
         </div>
         <div className="legend small">
           <span><i className="key solid" />Always runs</span>
@@ -341,18 +365,22 @@ function ConflictCallout({ conflict, onClose, onSuggested, onForce }: {
       </div>
     );
   }
+  const custom = Object.keys(conflict.body.overrides).length > 0;
+  // never offer a "lighter" choice that switches on the text model the user had off (vision alone → With summary)
+  const offer = d.suggested_preset && !(optionalOf(d.suggested_preset).llm && !optionalOf(conflict.body.preset).llm);
   const lighter = d.suggested_overrides?.ocr === false
     ? `${presetName(d.suggested_preset)} without reading text in pictures` : presetName(d.suggested_preset);
   return (
     <div className="callout" role="alert" data-testid="conflict">
       <strong>Not enough free memory</strong>
-      <p>About {d.available_gb} GB is free; {presetName(conflict.body.preset)} needs about {d.estimate_gb} GB, and no other
-        choice fits as it is. Close other apps, use a lighter setting, or start anyway.</p>
+      <p>About {d.available_gb} GB is free; {custom ? "this pipeline" : presetName(conflict.body.preset)} needs about
+        {" "}{d.estimate_gb} GB{custom ? "" : ", and no other choice fits as it is"}. Close other apps, use a lighter
+        setting, or start anyway.</p>
       {String(d.message || "").includes("disk") && <p className="warn">{d.message}</p>}
       <p className="muted small"><strong>Start anyway</strong> is usually fine: if memory runs short, the run stops
         before its next step and keeps what it has written.</p>
       <div className="confirm-actions">
-        {d.suggested_preset && <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>}
+        {offer && <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>}
         <button type="button" onClick={onForce}>Start anyway</button>
         <button type="button" onClick={onClose}>Back</button>
       </div>

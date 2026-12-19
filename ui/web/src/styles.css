@@ -171,6 +171,13 @@ button.pipe-hit:hover .pipe-dot { border-color: var(--accent); }
 .compact .pipe-meta { font-size: .72rem; }
 
 /* new run: the builder */
+.modes { display: flex; gap: .5rem; flex-wrap: wrap; }
+.modes button { display: grid; justify-content: start; gap: .1rem; text-align: left; min-width: 11rem; padding: .6rem .85rem; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font: inherit; }
+.modes button span { font-size: .8rem; color: var(--muted); }
+.modes button:hover:not(:disabled) { border-color: var(--accent); }
+.modes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.modes button:disabled { opacity: .55; cursor: not-allowed; }
 .legend { display: flex; gap: 1.2rem; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: .4rem; }
 .key { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
@@ -366,6 +373,7 @@ button.outline:hover { background: color-mix(in srgb, var(--k) 12%, transparent)
   main { padding: 1.2rem 1rem 2.5rem; }
   .topbar { padding: .6rem 1rem; }
   .topbar-right { display: none; }
+  .modes, .modes button { width: 100%; }
   h1 { font-size: 1.6rem; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .builder { padding: 1rem; }

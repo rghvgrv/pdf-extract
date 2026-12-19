@@ -224,6 +224,11 @@ test("Ollama stopped: the page says so and the model stages cannot be switched o
     await expect(sw).toHaveAttribute("aria-checked", "false");
     await expect(page.getByTestId("stage-detail")).toContainText("Not available: needs Ollama, which is not running");
   }
+  await expect(page.getByTestId("mode-fast")).toHaveAttribute("aria-pressed", "true");
+  for (const preset of ["standard", "full"]) {
+    await expect(page.getByTestId(`mode-${preset}`)).toBeDisabled();
+    await expect(page.getByTestId(`mode-${preset}`)).toContainText("Off: needs Ollama, which is not running");
+  }
   await page.getByTestId("stage-3").getByRole("button").click();
   await expect(page.getByTestId("stage-detail")).toContainText("Always runs");
 });
@@ -257,6 +262,40 @@ test("Pipeline builder: the model switches pick the preset sent to the server", 
     expect(sent.at(-1)).toEqual({ preset, overrides, force: false });
     await page.getByRole("button", { name: /^Remove / }).click();
   }
+  for (const preset of ["full", "standard", "fast"]) {       // the mode buttons set both switches at once
+    await page.getByTestId("file-input").setInputFiles([EMBEDDED]);
+    await page.getByTestId(`mode-${preset}`).click();
+    await expect(page.getByTestId(`mode-${preset}`)).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /^Extract/ }).click();
+    await expect(page.getByText("not sent: test")).toBeVisible();
+    expect(sent.at(-1)).toEqual({ preset, overrides: {}, force: false });
+    await page.getByRole("button", { name: /^Remove / }).click();
+  }
+});
+
+test("Not enough memory with vision alone: asks instead of switching to With summary", async ({ page }) => {
+  await page.route("**/api/setup", async (route) => {
+    const res = await route.fetch();
+    const s = await res.json();
+    s.ollama = { ...s.ollama, running: true };
+    s.models.text.installed = s.models.vision.installed = true;
+    s.recommended.preset = "fast";
+    await route.fulfill({ response: res, json: s });
+  });
+  const sent: any[] = [];
+  await page.route("**/api/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push(JSON.parse(/name="settings"\r\n\r\n([^\r]*)/.exec(route.request().postData() || "")![1]));
+    await route.fulfill({ status: 409, json: { detail: { needs_confirm: true, message: "8.5 GB needed",
+      estimate_gb: 8.5, available_gb: 8, suggested_preset: "standard", suggested_overrides: {} } } });
+  });
+  await openSetup(page);
+  await page.getByTestId("file-input").setInputFiles([EMBEDDED]);
+  await setStage(page, "vision", true);
+  await page.getByRole("button", { name: /^Extract/ }).click();
+  await expect(page.getByTestId("conflict")).toContainText("this pipeline needs about 8.5 GB");
+  expect(sent).toEqual([{ preset: "fast", overrides: { vision: true }, force: false }]);
+  await expect(page.getByTestId("conflict").getByRole("button", { name: /^Use / })).toHaveCount(0);
 });
 
 test("History: Delete asks in the row, Keep leaves the run, Delete removes it", async ({ page, request }) => {
