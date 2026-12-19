@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, Job } from "../api";
-import { Copy, Grid } from "../components";
+import { api, Job, STAGES } from "../api";
+import { Copy, Grid, Pipeline, PipeNode } from "../components";
 import PdfViewer, { Box, PdfViewerHandle } from "../PdfViewer";
 
 type BBox = number[] | null;
@@ -40,6 +40,31 @@ const TABS = ["Summary", "Markdown", "Tables", "Charts", "Images", "Analysis", "
 type Tab = typeof TABS[number];
 
 const firstPage = (pages: string) => parseInt(String(pages), 10) || 1;
+
+// the run as a pipeline: what each stage found; a stage with a tab opens it
+function trace(job: Job, doc: Doc, tab: Tab, setTab: (t: Tab) => void): PipeNode[] {
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const kept = doc.quality?.textRetention;
+  const found: [string, Tab | null][] = [
+    [job.pages == null ? "read" : plural(job.pages, "page"), null],
+    ["text cleaned", null],
+    [plural(doc.tables.length, "table"), "Tables"],
+    [`${plural(doc.charts.length, "chart")} · ${plural(doc.images.length, "image")}`, "Charts"],
+    ["document.md", "Markdown"],
+    [job.settings.llm ? "summary, key facts" : "off in this run", "Analysis"],
+    [kept == null ? "self-check" : `${kept} % kept`, "Summary"],
+  ];
+  const reached = job.status === "done" ? 8 : job.current_step ?? 1;
+  return STAGES.map((st, i) => {
+    const [meta, to] = found[i];
+    const step = i + 1;
+    return {
+      step, name: st.name, meta, selected: !!to && tab === to,
+      state: step === 6 && !job.settings.llm ? "skipped" : step < reached ? "done" : "waiting",
+      onClick: to ? () => setTab(to) : undefined, label: to ? `${st.name}: ${meta}, open ${to}` : undefined,
+    };
+  });
+}
 
 export default function Results() {
   const { id = "" } = useParams();
@@ -111,6 +136,7 @@ export default function Results() {
             onClick={async () => navigate(`/jobs/${(await api.retry(id)).id}`)}>Run again</button>}
         </div>
       </header>
+      {doc && <Pipeline compact label="What each stage found" nodes={trace(job, doc, tab, setTab)} />}
       <div className="split" ref={split}>
         <div className="pane" style={{ width: `${left}%` }}>
           <PdfViewer ref={viewer} url={`/api/jobs/${id}/pdf`} boxes={doc ? docBoxes(doc) : []} onBox={open} />

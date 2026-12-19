@@ -1,25 +1,31 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, api, Limits, presetName, Presets, Settings, Setup } from "../api";
-import { Command, Dialog } from "../components";
+import { ApiError, api, Limits, presetName, Presets, Settings, Setup, STAGES } from "../api";
+import { Command, Pipeline, PipeNode } from "../components";
 import { pageCount } from "../pdf";
 
 interface Picked { file: File; pages?: number; error?: string }
-interface Conflict { status: number; detail: any; rest: Picked[]; created: string[] }
+// body: what was sent, so the answer acts on that and not on the form as it is now
+interface Body { preset: string; overrides: object; force: boolean }
+interface Conflict { status: number; detail: any; rest: Picked[]; created: string[]; body: Body }
+interface Optional { vision: boolean; llm: boolean }
 
-const ORDER = ["fast", "standard", "full"];
-const DESCRIBE: Record<string, string> = {
-  fast: "Text, tables and charts. The fastest; no AI.",
-  standard: "Adds a short summary and the key facts.",
-  full: "Adds descriptions of pictures and a second look at tricky tables.",
+// the two optional stages: 4 (vision model) and 6 (text model)
+const SWITCH: Record<number, { key: keyof Optional; label: string }> = {
+  4: { key: "vision", label: "Describe pictures and image charts with the vision model" },
+  6: { key: "llm", label: "Summary and key facts with the text model" },
 };
 
-function needs(preset: string, setup: Setup | null): string | null {
-  if (!setup || preset === "fast") return null;
+// the switches are the presets: none = fast, analysis = standard, both = full, vision alone = fast + vision
+const presetOf = (o: Optional) => (o.llm ? (o.vision ? "full" : "standard") : "fast");
+const extraOf = (o: Optional): Partial<Settings> => (o.vision && !o.llm ? { vision: true } : {});
+const optionalOf = (preset: string): Optional => ({ vision: preset === "full", llm: preset !== "fast" });
+
+function needs(key: keyof Optional, setup: Setup | null): string | null {
+  if (!setup) return null;
   if (!setup.ollama.running) return "needs Ollama, which is not running";
-  const missing = [setup.models.text, ...(preset === "full" ? [setup.models.vision] : [])]
-    .filter((m) => !m.installed).map((m) => m.name);
-  return missing.length ? `needs ${missing.join(" and ")}, not installed` : null;
+  const m = key === "vision" ? setup.models.vision : setup.models.text;
+  return m.installed ? null : `needs ${m.name}, not installed`;
 }
 
 export default function NewRun() {
@@ -28,7 +34,8 @@ export default function NewRun() {
   const [setupError, setSetupError] = useState("");
   const [checking, setChecking] = useState(false);
   const [presets, setPresets] = useState<Presets | null>(null);
-  const [preset, setPreset] = useState<string | null>(null);
+  const [wanted, setWanted] = useState<Optional | null>(null);
+  const [picked, setPicked] = useState(3);
   const [overrides, setOverrides] = useState<Partial<Settings>>({});
   const [files, setFiles] = useState<Picked[]>([]);
   const [busy, setBusy] = useState(false);
@@ -42,10 +49,10 @@ export default function NewRun() {
       const s = await api.setup();
       setSetup(s);
       setSetupError("");
-      setPreset((p) => p ?? s.recommended.preset);
+      setWanted((w) => w ?? optionalOf(s.recommended.preset));
     } catch (e) {
       setSetupError(String(e));
-      setPreset((p) => p ?? "fast");
+      setWanted((w) => w ?? optionalOf("fast"));
     } finally {
       setChecking(false);
     }
@@ -61,29 +68,46 @@ export default function NewRun() {
       file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf"
         ? { file } : { file, error: "not a PDF" });
     setFiles((old) => [...old, ...picked]);
+    setConflict(null);
     picked.filter((p) => !p.error).forEach((p) =>
       pageCount(p.file)
         .then((n) => setFiles((old) => old.map((x) => (x.file === p.file ? { ...x, pages: n } : x))))
         .catch(() => setFiles((old) => old.map((x) => (x.file === p.file ? { ...x, error: "cannot be read as a PDF" } : x)))));
   };
 
-  const base = preset && presets ? presets[preset].settings : null;
-  const settings = base ? { ...base, ...overrides } : null;
-  const custom = Object.keys(overrides).length > 0;
+  // a stage that cannot run here is off, whatever was asked
+  const on: Optional | null = wanted && {
+    vision: wanted.vision && !needs("vision", setup), llm: wanted.llm && !needs("llm", setup) };
+  const preset = on ? presetOf(on) : null;
+  const base = preset && presets ? { ...presets[preset].settings, ...extraOf(on!) } : null;
+  // an override that needs the vision model goes when that stage is off (Ollama gone after Check again)
+  const kept: Partial<Settings> = on && !on.vision ? (({ table_llm: _, ...rest }) => rest)(overrides) : overrides;
+  const settings = base ? { ...base, ...kept } : null;
+  const custom = Object.keys(kept).length > 0;
   const avail = setup?.system.ram_available_gb as number | string | undefined;
+  // vision alone has no preset of its own; the server adds the models up, so: fast + (full - standard)
+  const need = presets && on ? (on.vision && !on.llm
+    ? +(presets.fast.estimate_gb + presets.full.estimate_gb - presets.standard.estimate_gb).toFixed(2)
+    : presets[preset!].estimate_gb) : null;
 
   const change = <K extends keyof Settings>(key: K, value: Settings[K]) => {
     if (!base) return;
+    setConflict(null);
     setOverrides((o) => {
       const next = { ...o, [key]: value };
       if (base[key] === value) delete next[key];
       return next;
     });
   };
+  const flip = (key: keyof Optional) => {
+    setWanted((w) => w && { ...w, [key]: !on![key] });
+    setOverrides({});           // as choosing another preset did: More options start again from the stages
+    setConflict(null);
+  };
 
   // one request per file, so a 422 lands on its own file. Not enough memory: a lighter preset that
   // fits is taken without asking; only when none fits is the question put
-  async function submit(list: Picked[], body: { preset: string; overrides: object; force: boolean },
+  async function submit(list: Picked[], body: Body,
     created: string[] = [], notice = "", reused = new Set<string>()) {
     setBusy(true);
     setConflict(null);
@@ -102,7 +126,7 @@ export default function NewRun() {
           return submit(list.slice(i), { ...body, preset: d.suggested_preset, overrides: {} }, created, notice, reused);
         }
         if (e instanceof ApiError && (e.status === 409 || e.status === 507)) {
-          setConflict({ status: e.status, detail: d, rest: list.slice(i), created });
+          setConflict({ status: e.status, detail: d, rest: list.slice(i), created, body });
           setBusy(false);
           return;
         }
@@ -115,71 +139,133 @@ export default function NewRun() {
   }
 
   const ready = files.filter((f) => !f.error);
-  const start = () => preset && submit(ready, { preset, overrides, force: false });
+  const extra = on ? extraOf(on) : {};
+  const start = () => preset && submit(ready, { preset, overrides: { ...extra, ...kept }, force: false });
+
+  const nodes: PipeNode[] = STAGES.map((s, i) => {
+    const step = i + 1;
+    const sw = SWITCH[step];
+    const active = !sw || (on ? on[sw.key] : false);
+    return {
+      step, name: s.name, meta: s.tool, optional: !!sw, selected: picked === step,
+      state: sw ? (active ? "on" : "off") : "always", tag: sw ? (active ? "On" : "Off") : "Always",
+      label: `${s.name}: ${sw ? (active ? "on" : "off") : "always runs"}`, onClick: () => setPicked(step),
+    };
+  });
+  const stage = STAGES[picked - 1];
+  const sw = SWITCH[picked];
+  const blocked = sw ? needs(sw.key, setup) : null;
+  const short = typeof avail === "number" && need != null && avail < need;
 
   return (
     <div className="page newrun">
-      <h1>Extract text and tables from PDFs</h1>
-      <label className={`dropzone big ${drag ? "over" : ""}`}
-        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-        onDragLeave={() => setDrag(false)}
-        onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}>
-        <input type="file" accept="application/pdf,.pdf" multiple data-testid="file-input"
-          onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-        <strong>Drop PDFs here</strong>
-        <span>or <u>choose files</u>{limits ? ` · up to ${limits.max_upload_mb} MB each` : ""} · nothing leaves this computer</span>
-      </label>
-      {files.length > 0 && (
-        <ul className="files">
-          {files.map((p, i) => (
-            <li key={i} className={p.error ? "has-error" : ""}>
-              <span className="name">{p.file.name}</span>
-              <span className="muted">{p.pages ? `${p.pages} pages` : p.error ? "" : "…"}</span>
-              {p.error && <span className="error">{p.error}</span>}
-              <button type="button" className="small-btn" aria-label={`Remove ${p.file.name}`}
-                onClick={() => setFiles((old) => old.filter((x) => x !== p))}>Remove</button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <section aria-label="What to extract">
-        <div className="presets" role="radiogroup" aria-label="What to extract">
-          {!presets && <p className="muted">Loading the choices…</p>}
-          {presets && ORDER.map((name) => {
-            const blocked = needs(name, setup);
-            const est = presets[name].estimate_gb;
-            const tight = typeof avail === "number" && avail < est;
-            return (
-              <label key={name} className={`preset ${preset === name ? "selected" : ""} ${blocked ? "disabled" : ""}`}>
-                <input type="radio" name="preset" value={name} checked={preset === name} disabled={!!blocked}
-                  onChange={() => { setPreset(name); setOverrides({}); }} />
-                <strong>{presetName(name)}</strong>
-                {setup?.recommended.preset === name && <span className="badge ok">Fits this computer</span>}
-                <span className="small">{DESCRIBE[name]}</span>
-                {tight && !blocked && <span className="small warn-text">may be short of memory</span>}
-                {blocked && <span className="small muted">Not available: {blocked}</span>}
-              </label>
-            );
-          })}
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">New run · nothing leaves this computer</p>
+          <h1>Build the pipeline, drop the PDFs</h1>
         </div>
-        {setup && !setup.ollama.running && (
-          <p className="notice small">The AI choices are off because Ollama is not running: only Quick (no AI) can be
-            used. Start it with <Command text="ollama serve" /> or open the Ollama app, then <button type="button"
-            className="small-btn" onClick={() => recheck()}>Check again</button></p>
+        <div className="legend small">
+          <span><i className="key solid" />Always runs</span>
+          <span><i className="key dashed" />Optional, uses a model</span>
+        </div>
+      </div>
+
+      <section className={`builder card-l ${drag ? "over" : ""}`} aria-label="Pipeline"
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}>
+        <Pipeline label="Pipeline stages" nodes={nodes}
+          start={<label className="drop">
+            <input type="file" accept="application/pdf,.pdf" multiple data-testid="file-input"
+              onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+            <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden><path d="M14 20V8M9 13l5-5 5 5M6 22h16"
+              fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <strong>Drop PDFs</strong>
+            <span>or <u>choose files</u></span>
+          </label>}
+          end={<div className="out">
+            <strong>Output</strong>
+            <code>document.md</code><code>document.json</code><code>tables/*.csv</code><code>charts/</code>
+            <code>table_chunks.jsonl</code>
+          </div>} />
+
+        {files.length > 0 && (
+          <ul className="files">
+            {files.map((p, i) => (
+              <li key={i} className={p.error ? "has-error" : ""}>
+                <span className="name">{p.file.name}</span>
+                <span className="muted">{p.pages ? `${p.pages} pages` : p.error ? "" : "…"}</span>
+                {p.error && <span className="error">{p.error}</span>}
+                <button type="button" className="small-btn" aria-label={`Remove ${p.file.name}`}
+                  onClick={() => { setFiles((old) => old.filter((x) => x !== p)); setConflict(null); }}>Remove</button>
+              </li>
+            ))}
+          </ul>
         )}
-        {setupError && <p className="error">Could not check this computer: {setupError}. Quick (no AI) still works.</p>}
+        {!files.length && limits && <p className="muted small hint">Drop PDFs anywhere on this card · up to{" "}
+          {limits.max_upload_mb} MB each · scanned pages are fine</p>}
+
+        <div className="stage-detail" data-testid="stage-detail">
+          <div className="what">
+            <span className="eyebrow muted">Stage {picked} of 7</span>
+            <h2>{stage.name}</h2>
+            <p>{stage.what}</p>
+            <div className="chips">{stage.writes.map((w) => <code key={w}>→ {w}</code>)}</div>
+          </div>
+          <div className="how">
+            <div className="kv"><span>Runs on</span><strong>{picked === 4 && on?.vision
+              ? `${setup?.models.vision.name ?? "vision model"} + PaddleOCR`
+              : picked === 6 ? setup?.models.text.name ?? stage.tool : stage.tool}</strong></div>
+            {sw ? (
+              <>
+                <button type="button" role="switch" className={`switch ${on?.[sw.key] ? "is-on" : ""}`}
+                  aria-checked={!!on?.[sw.key]} disabled={!!blocked || !on} onClick={() => flip(sw.key)}>
+                  <span className="track" aria-hidden><span className="thumb" /></span>{sw.label}
+                </button>
+                {blocked && <span className="small warn-text">Not available: {blocked}</span>}
+              </>
+            ) : <span className="muted small">Always runs: values come from the PDF itself.</span>}
+          </div>
+        </div>
+
+        {conflict && <ConflictCallout conflict={conflict} onClose={() => {
+          setConflict(null);
+          if (conflict.created.length) navigate(`/jobs/${conflict.created[0]}`);
+        }} onSuggested={() => submit(conflict.rest, {
+          preset: conflict.detail.suggested_preset, overrides: conflict.detail.suggested_overrides || {}, force: false,
+        }, conflict.created)} onForce={() => submit(conflict.rest, { ...conflict.body, force: true }, conflict.created)} />}
+
+        <div className="builder-foot">
+          <div className="need">
+            <div className="need-line small">
+              <span className="muted">This pipeline needs about</span>
+              <strong className="num" data-testid="need">{need != null ? `${need} GB` : "…"}
+                {typeof avail === "number" ? ` of ${avail} GB free` : ""}</strong>
+            </div>
+            <div className="meter" aria-hidden><span className={short ? "short" : ""}
+              style={{ width: `${need != null && typeof avail === "number" ? Math.min(100, (need / avail) * 100) : 0}%` }} /></div>
+            <span className={`small ${short ? "warn-text" : "muted"}`}>
+              {short ? "More than is free now: switch a model stage off, close other apps, or start anyway."
+                : preset ? `${presetName(custom || extra.vision ? "custom" : preset)}${custom ? " (changed in More options)" : ""}`
+                : "Loading the choices…"}</span>
+          </div>
+          <div className="go">
+            {!ready.length && <span className="muted small">Add a PDF first.</span>}
+            <button type="button" className="primary big" disabled={busy || !ready.length || !preset || !!conflict}
+              onClick={start}>
+              {busy ? "Starting…" : ready.length > 1 ? `Extract ${ready.length} PDFs` : "Extract"}
+            </button>
+          </div>
+        </div>
       </section>
 
-      <div className="actions extract">
-        <button type="button" className="primary big" disabled={busy || !ready.length || !preset} onClick={start}>
-          {busy ? "Starting…" : ready.length > 1 ? `Extract ${ready.length} PDFs` : "Extract"}
-        </button>
-        {!ready.length && <span className="muted small">Add a PDF first.</span>}
-        {custom && <span className="badge">changed in More options</span>}
-      </div>
-      <p className="muted small">Table values and text always come from the PDF itself; the AI only summarises and
-        describes.</p>
+      {setup && !setup.ollama.running && (
+        <p className="notice small">The model stages are off because Ollama is not running: Images + charts and
+          Analysis cannot be switched on. Start it with <Command text="ollama serve" /> or open the Ollama app,
+          then <button type="button" className="small-btn" onClick={() => recheck()}>Check again</button></p>
+      )}
+      {setupError && <p className="error">Could not check this computer: {setupError}. The stages without a model
+        still work.</p>}
 
       <details className="panel more">
         <summary>More options</summary>
@@ -202,7 +288,7 @@ export default function NewRun() {
               onChange={(e) => change("table_llm", e.target.value)}>
               {[["auto", "when unsure"], ["always", "every table"], ["off", "never"]].map(([v, t]) => (
                 <option key={v} value={v} disabled={!settings.vision && v !== "off"}>{t}</option>))}</select>
-              {!settings.vision && <span className="muted small"> needs Full (AI + pictures)</span>}</label>
+              {!settings.vision && <span className="muted small"> needs the vision model (stage 4)</span>}</label>
           </div>
         )}
         <div className="panel-head">
@@ -213,14 +299,6 @@ export default function NewRun() {
         {!setup && !setupError && <p className="muted">Checking this computer…</p>}
         {setup && <SetupPanel setup={setup} />}
       </details>
-
-      {conflict && <MemoryDialog conflict={conflict} preset={preset!} onClose={() => {
-        setConflict(null);
-        if (conflict.created.length) navigate(`/jobs/${conflict.created[0]}`);
-      }} onSuggested={() => submit(conflict.rest, {
-        preset: conflict.detail.suggested_preset, overrides: conflict.detail.suggested_overrides || {}, force: false,
-      }, conflict.created)} onForce={() => submit(conflict.rest, { preset: preset!, overrides, force: true },
-        conflict.created)} />}
     </div>
   );
 }
@@ -249,31 +327,35 @@ function SetupPanel({ setup }: { setup: Setup }) {
   );
 }
 
-function MemoryDialog({ conflict, preset, onClose, onSuggested, onForce }: {
-  conflict: Conflict; preset: string; onClose: () => void; onSuggested: () => void; onForce: () => void;
+// not enough memory or disk: said in place, above the Extract button
+function ConflictCallout({ conflict, onClose, onSuggested, onForce }: {
+  conflict: Conflict; onClose: () => void; onSuggested: () => void; onForce: () => void;
 }) {
   const d = conflict.detail || {};
   if (conflict.status === 507) {
     return (
-      <Dialog title="Not enough disk space" onClose={onClose}
-        actions={<button type="button" onClick={onClose}>Back</button>}>
+      <div className="callout bad" role="alert" data-testid="conflict">
+        <strong>Not enough disk space</strong>
         <p>{typeof d === "string" ? d : d.message}</p>
-      </Dialog>
+        <div className="confirm-actions"><button type="button" onClick={onClose}>Back</button></div>
+      </div>
     );
   }
   const lighter = d.suggested_overrides?.ocr === false
     ? `${presetName(d.suggested_preset)} without reading text in pictures` : presetName(d.suggested_preset);
   return (
-    <Dialog title="Not enough free memory" onClose={onClose} actions={<>
-      {d.suggested_preset && <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>}
-      <button type="button" onClick={onForce}>Start anyway</button>
-      <button type="button" onClick={onClose}>Back</button>
-    </>}>
-      <p>About {d.available_gb} GB is free; {presetName(preset)} needs about {d.estimate_gb} GB, and no other
+    <div className="callout" role="alert" data-testid="conflict">
+      <strong>Not enough free memory</strong>
+      <p>About {d.available_gb} GB is free; {presetName(conflict.body.preset)} needs about {d.estimate_gb} GB, and no other
         choice fits as it is. Close other apps, use a lighter setting, or start anyway.</p>
       {String(d.message || "").includes("disk") && <p className="warn">{d.message}</p>}
       <p className="muted small"><strong>Start anyway</strong> is usually fine: if memory runs short, the run stops
         before its next step and keeps what it has written.</p>
-    </Dialog>
+      <div className="confirm-actions">
+        {d.suggested_preset && <button type="button" className="primary" onClick={onSuggested}>Use {lighter}</button>}
+        <button type="button" onClick={onForce}>Start anyway</button>
+        <button type="button" onClick={onClose}>Back</button>
+      </div>
+    </div>
   );
 }

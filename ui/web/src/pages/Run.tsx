@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { api, clock, Diagnostics, Job, Limits, MemoryState, presetName, STEPS, TERMINAL } from "../api";
-import { Dialog, useInterval } from "../components";
+import { api, clock, Diagnostics, Job, Limits, MemoryState, presetName, STAGES, STEPS, TERMINAL } from "../api";
+import { Confirm, Pipeline, PipeNode, useInterval } from "../components";
 
 interface Ev { id: number; type: string; ts: number; step?: number; title?: string; seconds?: number;
   result?: string; done?: number; total?: number; unit?: string; message?: string; state?: string;
@@ -122,22 +122,54 @@ export default function Run() {
   const inParse = job.status === "running" && (job.current_step ?? 1) === 1;
   const retry = async (preset?: string) => navigate(`/jobs/${(await api.retry(id, preset)).id}`);
 
+  const nodes: PipeNode[] = stages.map((s) => ({
+    step: s.step, name: STAGES[s.step - 1].name, state: s.state,
+    meta: s.text || { waiting: "waiting", running: "running…", done: "done", skipped: "skipped" }[s.state as string] || s.state,
+  }));
+  const activity = events.filter((e) => ["step_end", "log", "warning", "error"].includes(e.type));
+  const askCancel = () => setAsking(true);
+
   return (
     <div className="page run">
-      <header className="run-head">
+      <header className="page-head run-head">
         <div>
+          <p className="eyebrow">{presetName(job.preset)} · {job.pages ?? "?"} page{job.pages === 1 ? "" : "s"}
+            {job.forced ? " · started anyway" : ""}{job.started_at ? ` · started ${new Date(job.started_at)
+              .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}</p>
           <h1>{job.filename}</h1>
-          <p className="muted">{job.pages ?? "?"} pages · {presetName(job.preset)}
-            {job.forced ? " · started anyway" : ""}</p>
         </div>
         <div className="status-line">
+          {job.started_at && (
+            <div className="clock">
+              <strong className="num">{active && job.eta_seconds != null ? `~${clock(job.eta_seconds)}`
+                : clock(since(job.started_at, active ? null : job.finished_at))}</strong>
+              <span className="muted small">{active && job.eta_seconds != null
+                ? `left · ${clock(since(job.started_at))} so far` : active ? "so far" : "in all"}</span>
+            </div>
+          )}
           <span className={`status ${job.status}`} data-testid="job-status">{STATUS[job.status] ?? job.status}</span>
-          {(job.status === "queued" || job.status === "running" || job.status === "cancelling") && (
-            <button type="button" disabled={cancelling} onClick={() => setAsking(true)}>
+          {(job.status === "queued" || job.status === "running" || job.status === "cancelling") && !asking && (
+            <button type="button" className="danger-ghost" disabled={cancelling} onClick={askCancel}>
               {cancelling ? "Cancelling…" : "Cancel"}</button>
           )}
         </div>
       </header>
+
+      {asking && (
+        <Confirm testid="confirm-cancel" yes="Cancel extraction" no="Keep running" onNo={() => setAsking(false)}
+          onYes={async () => {
+            setAsking(false);
+            setSent(true);
+            try { setJob(await api.cancel(id)); } catch (e) { setError(String(e)); }
+          }}>
+          <strong>Cancel this extraction?</strong> Files from finished steps are kept.
+          {inParse && (
+            <p className="warn small">Reading the PDF cannot be interrupted. If it does not finish within about{" "}
+              {limits?.cancel_grace_s ?? 20} s, it is stopped by force; the next run then takes a little longer to
+              start.</p>
+          )}
+        </Confirm>
+      )}
 
       {memory && memory.state !== "normal" && (
         <div className={`banner ${memory.state}`} role="status">
@@ -150,25 +182,28 @@ export default function Run() {
         <div className="banner low" role="status">
           Waiting for free memory: {job.waiting_reason}.{" "}
           <button type="button" onClick={() => api.startAnyway(id).then(setJob)}>Start anyway</button>{" "}
-          <button type="button" onClick={() => setAsking(true)}>Cancel</button>
+          {!asking && <button type="button" onClick={askCancel}>Cancel</button>}
         </div>
       )}
       {job.worker_not_responding && (
         <p className="notice">No news for {job.worker_silent_s ?? "?"} s. Long PDFs can take a while on one step.</p>
       )}
 
-      <div className="progress-wrap">
-        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <div className={`bar ${job.status}`} style={{ width: `${pct}%` }} />
+      <section className="card-l" aria-label="Steps">
+        <Pipeline label="Pipeline stages" nodes={nodes} />
+        <div className="progress-wrap">
+          <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+            <div className={`bar ${job.status}`} style={{ width: `${pct}%` }} />
+          </div>
+          <p aria-live="polite" data-testid="progress-label">
+            {job.status === "queued" ? "Waiting to start"
+              : job.status === "done" ? "Finished · 100 %"
+              : `${now ? STEPS[now.step - 1][0] : "Starting…"} ${pct} %`}
+            {job.started_at && ` · ${clock(since(job.started_at, active ? null : job.finished_at))} elapsed`}
+            {active && job.eta_seconds != null && ` · about ${clock(job.eta_seconds)} left`}
+          </p>
         </div>
-        <p aria-live="polite" data-testid="progress-label">
-          {job.status === "queued" ? "Waiting to start"
-            : job.status === "done" ? "Finished · 100 %"
-            : `${now ? STEPS[now.step - 1][0] : "Starting…"} ${pct} %`}
-          {job.started_at && ` · ${clock(since(job.started_at, active ? null : job.finished_at))} elapsed`}
-          {active && job.eta_seconds != null && ` · about ${clock(job.eta_seconds)} left`}
-        </p>
-      </div>
+      </section>
 
       {notice && <p className="notice">{notice}</p>}
       {reused && job.status === "done" && (
@@ -176,43 +211,30 @@ export default function Run() {
           {new Date(job.finished_at ?? job.created_at).toLocaleString()} - showing that result.{" "}
           <button type="button" onClick={() => retry()}>Run again</button></p>
       )}
-      <section aria-label="Steps">
-        <ol className="stages">
-          {stages.map((s) => (
-            <li key={s.step} className={`stage ${s.state}`} data-testid={`stage-${s.step}`}>
-              <span className="dot" aria-hidden />
-              <span className="stage-name">{s.name}</span>
-              <span className="stage-text" title={s.text}>{s.text}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
       {job.status === "done" && job.cancel_requested_at && (
         <p className="notice">The run finished before it could be cancelled.</p>
       )}
       {job.status === "done" && job.summary && (
-        <section className="summary" aria-label="Result">
+        <section className="summary card-l" aria-label="Result">
           <div className="tiles">
             <Tile label="tables" value={job.summary.tables} testid="tiles-tables" />
             <Tile label="charts" value={job.summary.charts} />
             <Tile label="images" value={job.summary.images} />
             <Tile label="text kept" value={job.summary.textRetention == null ? "-" : `${job.summary.textRetention} %`} />
-            <Tile label="to look at" value={job.summary.toCheck} />
-            <Tile label="warnings" value={job.summary.issues} />
+            <Tile label="to look at" value={job.summary.toCheck} warn={job.summary.toCheck > 0} />
+            <Tile label="warnings" value={job.summary.issues} warn={job.summary.issues > 0} />
             <Tile label="time" value={clock(job.summary.timeSeconds)} />
           </div>
           <div className="actions">
             <Link className="button primary" to={`/jobs/${id}/results`}>Open results</Link>
             <Link className="button" to={`/jobs/${id}/quality`}>How good is it?</Link>
-            <button type="button" onClick={() => retry()} title="Extract this PDF again, with the same settings">
-              Run again</button>
+            <button type="button" onClick={() => retry()}>Run again</button>
             <a className="button" href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
           </div>
         </section>
       )}
       {(job.status === "failed" || job.status === "cancelled") && (
-        <section className="summary" aria-label="Result">
+        <section className="summary card-l" aria-label="Result">
           <p className={job.status === "failed" ? "error" : ""}>{stopReason(job, limits)}</p>
           <div className="actions">
             {job.partial && <Link className="button" to={`/jobs/${id}/results`}>Open partial results</Link>}
@@ -222,54 +244,48 @@ export default function Run() {
         </section>
       )}
 
-      <details className="panel">
-        <summary>Warnings ({issues.length})</summary>
-        {issues.length ? (
-          <ul className="issues">{issues.map((e) => (
-            <li key={e.id} className={e.type}>{e.step ? `${STEPS[e.step - 1]?.[1] ?? ""}: ` : ""}{e.message}</li>))}</ul>
-        ) : <p className="muted">None.</p>}
-      </details>
-
-      <details className="panel" onToggle={(e) => (e.target as HTMLDetailsElement).open &&
-        api.diagnostics(id).then(setDiag).catch(() => undefined)}>
-        <summary>Technical details</summary>
-        {diag ? <DiagView d={diag} /> : <p className="muted">Memory and timings, recorded after each step.</p>}
-      </details>
-
-      {queue.length > 0 && (
-        <section className="panel" aria-label="Queue">
-          <h2>Waiting next</h2>
-          <ul className="queue">{queue.map((q) => (
-            <li key={q.id}><Link to={`/jobs/${q.id}`}>{q.filename}</Link> <span className="muted">{q.status}
-              {q.waiting_reason ? ` · ${q.waiting_reason}` : ""}</span>
-              <button type="button" className="small-btn" onClick={() => api.cancel(q.id)}>Cancel</button></li>))}
-          </ul>
+      <div className="cols">
+        <section className="card-l activity" aria-label="Activity">
+          <div className="panel-head">
+            <h2>Activity</h2>
+            <span className={`small ${issues.length ? "warn-text" : "muted"}`}>{issues.length} warning
+              {issues.length === 1 ? "" : "s"}</span>
+          </div>
+          {activity.length ? (
+            <ol className="log">{activity.map((e) => (
+              <li key={e.id} className={e.type}>
+                <time className="num">{new Date(e.ts * 1000).toLocaleTimeString()}</time>
+                <span className="mark" aria-hidden>{e.type === "step_end" ? "✓" : e.type === "log" ? "·" : "!"}</span>
+                <span>{e.type === "step_end" ? `${STAGES[e.step! - 1]?.name ?? ""}: ${stages[e.step! - 1]?.state === "skipped"
+                  ? "skipped" : `done in ${clock(e.seconds ?? 0)}`}`
+                  : `${e.step ? `${STAGES[e.step - 1]?.name ?? ""}: ` : ""}${e.message ?? ""}`}</span>
+              </li>))}</ol>
+          ) : <p className="muted small">Nothing yet.</p>}
         </section>
-      )}
-
-      {asking && (
-        <Dialog title="Cancel this extraction?" onClose={() => setAsking(false)} actions={<>
-          <button type="button" className="danger" onClick={async () => {
-            setAsking(false);
-            setSent(true);
-            try { setJob(await api.cancel(id)); } catch (e) { setError(String(e)); }
-          }}>Cancel extraction</button>
-          <button type="button" onClick={() => setAsking(false)}>Keep running</button>
-        </>}>
-          <p>Files from finished steps are kept.</p>
-          {inParse && (
-            <p className="warn">Reading the PDF cannot be interrupted. If it does not finish within about{" "}
-              {limits?.cancel_grace_s ?? 20} s, it is stopped by force; the next run then takes a little longer to
-              start.</p>
+        <aside className="side">
+          {queue.length > 0 && (
+            <section className="card-l" aria-label="Queue">
+              <h2>Waiting next</h2>
+              <ul className="queue">{queue.map((q) => (
+                <li key={q.id}><Link to={`/jobs/${q.id}`}>{q.filename}</Link> <span className="muted small">{q.status}
+                  {q.waiting_reason ? ` · ${q.waiting_reason}` : ""}</span>
+                  <button type="button" className="small-btn" onClick={() => api.cancel(q.id)}>Cancel</button></li>))}
+              </ul>
+            </section>
           )}
-        </Dialog>
-      )}
+          <details className="panel" onToggle={(e) => (e.target as HTMLDetailsElement).open &&
+            api.diagnostics(id).then(setDiag).catch(() => undefined)}>
+            <summary>Technical details</summary>
+            {diag ? <DiagView d={diag} /> : <p className="muted">Memory and timings, recorded after each step.</p>}
+          </details>
+        </aside>
+      </div>
     </div>
   );
 }
 
-function Tile({ label, value, testid }: { label: string; value: string | number; testid?: string }) {
-  return <div className="tile" data-testid={testid}><strong>{value}</strong><span>{label}</span></div>;
+function Tile({ label, value, testid, warn }: { label: string; value: string | number; testid?: string; warn?: boolean }) {
+  return <div className={`tile ${warn ? "warn" : ""}`} data-testid={testid}><strong>{value}</strong><span>{label}</span></div>;
 }
 
 function DiagView({ d }: { d: Diagnostics }) {
