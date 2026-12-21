@@ -5,9 +5,9 @@
 | [flowchart.md](flowchart.md) | How a PDF flows through the pipeline, step by step, with every branch |
 | [decisions.md](decisions.md) | Why each library was chosen over the alternatives, and the design rules behind the pipeline |
 | [llm-usage.md](llm-usage.md) | Where an LLM is used, what it is allowed to decide, and the maximum tokens it can consume |
-| [site/index.html](site/index.html) | One-page explainer: decisions with why / why not, tokens and how to cut them, verification and evals, pending work and flaws, interview questions. Open it in a browser, or serve it: `.venv\Scripts\python.exe -m http.server 8090 --bind 127.0.0.1 --directory arch/site` |
+| [site/index.html](site/index.html) | One-page explainer: decisions with why / why not, tokens and how to cut them, verification and evals, pending work and flaws, interview questions. Hosted at https://rghvgrv.github.io/pdf-extract/ (published from `main` by `.github/workflows/pages.yml`). Locally, open it in a browser or serve it: `.venv\Scripts\python.exe -m http.server 8090 --bind 127.0.0.1 --directory arch/site` |
 
-**Keep these in step.** A change to the architecture (a pipeline step, library, model, LLM call, token budget, cache, test or eval process, design rule, known limit or listed flaw) updates the documents above and `site/index.html` in the same pull request.
+**Keep these in step.** A change to the architecture (a pipeline step, library, model, LLM call, token budget, cache, test or eval process, design rule, known limit or listed flaw) updates the documents above and `site/index.html` in the same pull request; the merge to `main` republishes the site.
 
 ## In one paragraph
 
