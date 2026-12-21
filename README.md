@@ -150,6 +150,14 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 
 `<run>` is a run folder (every PDF in it) or one PDF's folder.
 
+`rag/ask.py` answers a question from those chunks with a small local model (`ollama pull qwen2.5:3b`, 1.9 GB) and checks the answer:
+
+```bash
+.venv\Scripts\python.exe -m rag.ask output\<run> "a question"
+```
+
+The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every number in its answer is then looked up in the chunks it cites, and any it cannot find there is flagged. When no chunk scores at least `MIN_SCORE` (0.60) the model is not asked and the answer is "The documents do not say." The check catches a number the model made up or took from the wrong chunk, not a right number given the wrong meaning; read the cited chunk for anything that matters.
+
 ## Code layout
 
 | Path | What it does |
