@@ -6,13 +6,13 @@
 <title>PDF Extract: what to know, an architect's view</title>
 <style>
   :root {
-    --bg: #f7f6f2; --card: #ffffff; --ink: #1d1d1b; --muted: #5f5e58; --line: #e2e0d8;
-    --accent: #2f5d8a; --why: #1f7a4d; --whynot: #a3472f; --chip: #eeece5;
+    color-scheme: light dark;
+    --bg: light-dark(#f7f6f2, #161615); --card: light-dark(#ffffff, #1f1f1d); --ink: light-dark(#1d1d1b, #ecebe6);
+    --muted: light-dark(#5f5e58, #a5a39b); --line: light-dark(#e2e0d8, #34332f); --accent: light-dark(#2f5d8a, #7fb0e0);
+    --why: light-dark(#1f7a4d, #6cc597); --whynot: light-dark(#a3472f, #e8917a); --chip: light-dark(#eeece5, #2a2a27);
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #1f1f1d; --ink: #ecebe6; --muted: #a5a39b; --line: #34332f;
-            --accent: #7fb0e0; --why: #6cc597; --whynot: #e8917a; --chip: #2a2a27; }
-  }
+  :root[data-theme=light] { color-scheme: light; }
+  :root[data-theme=dark] { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -407,7 +407,7 @@ elif settings.vision and not tiny:
   <ul>
     <li>Savings idea 6: smaller final analysis call (outline + part summaries + first page).</li>
     <li>RAG: no reranker, no hybrid keyword search, no evaluation set; numpy linear scan (fine to thousands of chunks).</li>
-    <li>Branch <code>text-chunks</code> holds the RAG work (3 commits ahead of <code>main</code>: text chunks, embeddings, answers) and is not merged. Today's vision skip and cache sit uncommitted on a new branch, <code>vision-skip-llm-cache</code> (from <code>text-chunks</code>), so <code>text-chunks</code> itself is untouched.</li>
+    <li>The RAG work (text chunks, embeddings, checked answers) is merged into <code>main</code> (#9). The vision skip and answer cache are in review on branch <code>vision-skip-llm-cache</code>.</li>
   </ul>
 </section>
 
@@ -441,7 +441,7 @@ elif settings.vision and not tiny:
 <section id="decisions">
   <h2>Decisions: why, and why not</h2>
   <p>Click a question. Green is the case for the decision; red is its cost, the alternative that was rejected, or where it stops working.</p>
-  <div class="toolbar"><button onclick="toggleAll(true)">Open all</button><button onclick="toggleAll(false)">Close all</button></div>
+  <div class="toolbar"><button id="open-all">Open all</button><button id="close-all">Close all</button></div>
 
   <details open>
     <summary><h3>Why are table values never taken from OCR or a model?</h3><span class="tag">core rule</span></summary>
@@ -708,11 +708,15 @@ elif settings.vision and not tiny:
 </main>
 
 <footer>
-  Sources: <code>README.md</code>, <code>arch/decisions.md</code>, <code>arch/flowchart.md</code>, <code>arch/llm-usage.md</code>, <code>ui/NOTES.md</code> and the code on branch <code>text-chunks</code>, December 2026. Numbers are from the project's own test runs.
+  Sources: <code>README.md</code>, <code>arch/decisions.md</code>, <code>arch/flowchart.md</code>, <code>arch/llm-usage.md</code>, <code>ui/NOTES.md</code> and the code on <code>main</code> plus branch <code>vision-skip-llm-cache</code>, December 2026. Kept in step with the architecture: any change to it updates this page in the same pull request. Numbers are from the project's own test runs.
 </footer>
 
 <script>
-  function toggleAll(open) { document.querySelectorAll("details").forEach(d => d.open = open); }
+  {
+    const toggleAll = open => document.querySelectorAll("details").forEach(d => d.open = open);
+    document.getElementById("open-all").addEventListener("click", () => toggleAll(true));
+    document.getElementById("close-all").addEventListener("click", () => toggleAll(false));
+  }
 </script>
 </body>
 </html>

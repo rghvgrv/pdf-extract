@@ -7,6 +7,8 @@
 | [llm-usage.md](llm-usage.md) | Where an LLM is used, what it is allowed to decide, and the maximum tokens it can consume |
 | [site/index.html](site/index.html) | One-page explainer: decisions with why / why not, tokens and how to cut them, verification and evals, pending work and flaws, interview questions. Open it in a browser, or serve it: `.venv\Scripts\python.exe -m http.server 8090 --bind 127.0.0.1 --directory arch/site` |
 
+**Keep these in step.** A change to the architecture (a pipeline step, library, model, LLM call, token budget, cache, test or eval process, design rule, known limit or listed flaw) updates the documents above and `site/index.html` in the same pull request.
+
 ## In one paragraph
 
 `extract_pdfs.py` (command line) and the `pdf_extract` package form a local, single-process batch pipeline. **Docling** finds the layout (where the text blocks, tables and pictures are, and in which order). **PyMuPDF** gives the PDF's own characters, lines and vector drawings, so every table value and every vector-chart number comes straight from the file, never from OCR or a model. **PaddleOCR** reads scanned pages and pictures. **Ollama** runs two local models, used only where the PDF itself cannot answer: `qwen2.5:7b` for the summary / key facts and `qwen2.5vl:7b` for picture descriptions, raster charts and table layouts the rules are unsure of. Every optional part fails soft: without OCR or Ollama the text, tables and vector charts are the same. Each run ends with a self-check of how much of the PDF reached the output.
