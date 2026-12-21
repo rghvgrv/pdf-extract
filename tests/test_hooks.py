@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import ollama
 import pytest
 
-from pdf_extract import config
+from pdf_extract import config, llm
 from pdf_extract.analysis import analyse
 from pdf_extract.config import Settings
 from pdf_extract.models import Models
@@ -219,6 +219,7 @@ def fake_chat(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ollama, "chat", chat)
     monkeypatch.setattr(meaning, "TABLE_LLM_CACHE", tmp_path / "table_llm_cache")
+    monkeypatch.setattr(llm, "LLM_CACHE", tmp_path / "llm_cache")
     return sent
 
 

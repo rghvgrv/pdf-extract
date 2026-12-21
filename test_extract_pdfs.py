@@ -291,6 +291,53 @@ def test_cut_json():
     assert close_cut_json("not json") is None
 
 
+def test_llm_cache():
+    """An analysis answer is asked once: the re-run reads it from the cache and spends no tokens.
+    An answer that is not JSON is not kept, so it is asked again."""
+    import tempfile
+    from types import SimpleNamespace
+
+    import ollama
+    from pdf_extract import llm
+    from pdf_extract.runlog import Run
+
+    replies, sent = ['{"summary": "ok"}', "not json"], []
+
+    def chat(model, messages, **kwargs):
+        sent.append(messages[0]["content"])
+        return SimpleNamespace(message=SimpleNamespace(content=replies[0]), prompt_eval_count=100, eval_count=10)
+
+    real_chat, real_cache = ollama.chat, llm.LLM_CACHE
+    with tempfile.TemporaryDirectory() as tmp:
+        ollama.chat, llm.LLM_CACHE = chat, Path(tmp)
+        try:
+            llm.LLM_USAGE.clear()
+            run = Run("cache")
+            assert llm.ask_llm_json("question", run, "m") == ({"summary": "ok"}, 100, 10)
+            assert llm.ask_llm_json("question", run, "m") == ({"summary": "ok"}, 0, 0)
+            assert len(sent) == 1 and llm.LLM_USAGE["analysis"] == {"calls": 1, "input": 100, "output": 10, "cached": 1}
+            llm.ask_llm_json("question", run, "other model")            # the model is part of the key
+            assert len(sent) == 2
+            replies[0] = "not json"
+            llm.ask_llm_json("bad", run, "m")
+            llm.ask_llm_json("bad", run, "m")
+            assert len(sent) == 4
+        finally:
+            ollama.chat, llm.LLM_CACHE = real_chat, real_cache
+            llm.LLM_USAGE.clear()
+
+
+def test_vision_skip():
+    from pdf_extract.images import vision_not_needed
+    e = {"chart": None, "kind": None, "codes": [], "ocrText": ""}
+    assert vision_not_needed(e) is None                                     # a photo: asked
+    assert vision_not_needed({**e, "chart": {"rows": []}}) == "chart read from the vector drawing"
+    assert vision_not_needed({**e, "kind": "qr_code", "codes": [{"value": "x"}]}) == "code decoded"
+    assert vision_not_needed({**e, "kind": "qr_code"}) is None              # not decoded: asked
+    assert vision_not_needed({**e, "kind": "logo", "ocrText": "ACME"}) == "logo text read by OCR"
+    assert vision_not_needed({**e, "kind": "logo", "ocrText": " "}) is None
+
+
 def test_watermark_residue():
     """A tiled watermark's dashes and cut words go, real text and its dashes stay."""
     near = {"Do", "Not", "Pay", "Sample", "Sa", "S"}
@@ -462,6 +509,8 @@ def test_cut_line_not_header():
 
 if __name__ == "__main__":
     test_cut_json()
+    test_llm_cache()
+    test_vision_skip()
     test_watermark_residue()
     test_llm_budget()
     test_vector_charts()

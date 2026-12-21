@@ -32,6 +32,9 @@ LLM_CONTEXT_TOKENS = 8192
 LLM_ANSWER_TOKENS = 1500
 VISION_ANSWER_TOKENS = 2000       # chart data can be long
 LLM_TEMPERATURE = 0               # same input -> same output
+# answers of the analysis and picture calls, kept by model + prompt + picture + options:
+# a re-run asks nothing again (table-layout answers: TABLE_LLM_CACHE). Delete it to ask afresh.
+LLM_CACHE = OUTPUT_ROOT / ".llm_cache"
 # Token estimate for qwen2.5 (see token_estimate): every digit and non-ASCII character
 # is one token, other text CHARS_PER_TOKEN characters per token. Measured within 1% on
 # table-heavy documents; a plain character count was off by 2.5x and Ollama silently

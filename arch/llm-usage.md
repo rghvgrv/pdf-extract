@@ -5,7 +5,7 @@ Two local models run through Ollama. Prompts: `pdf_extract/prompts.py`; calls an
 | # | Where (function) | Model | When it runs | What it may decide | What it may **not** do |
 |---|---|---|---|---|---|
 | 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if not found |
-| 2 | Step 4, `images.process_images()` -> `llm.ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision` | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
+| 2 | Step 4, `images.process_images()` -> `llm.ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision`; not for a picture already read without a model: a vector chart, a decoded QR / barcode, a logo with OCR text (`images.vision_not_needed()`) | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
 | 3 | Step 3, `tables/read.read_table()` -> `tables/meaning.ask_table_meaning()` | `qwen2.5vl:7b` | only tables the rules are unsure of (`--table-llm auto`, default); every table with `always`; never with `off` or `--no-vision` | how many title rows and header rows, field list or not, which rows are wrapped text | write or change a cell; the answer is a few integers, rejected if it doesn't fit the grid |
 
 ```mermaid
@@ -58,9 +58,12 @@ max tokens  <=  8,192 x A   +   3,800 x P   +   8,192 x T
 
 A = analysis calls   = 1                         if text <= 6,092 tokens, or --fast
                      = page groups + 1           otherwise           (0 with --no-llm)
-P = pictures kept    (not tiny / background / repeated / decorative) (0 with --no-vision)
+P = pictures kept    (not tiny / background / repeated / decorative, and not a vector chart,
+                      decoded code or logo with OCR text)  (0 with --no-vision; 0 on a re-run: cached)
 T = tables the rules are unsure of (all tables with --table-llm always; 0 with off or --no-vision;
     0 on a re-run: answers are cached in output/.table_llm_cache)
+A is 0 on a re-run too: analysis and picture answers are cached in output/.llm_cache
+(key: model + prompt + picture + options; delete the folder to ask afresh)
 ```
 
 | Document | A | P | T | Upper bound | Measured |
