@@ -139,6 +139,17 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 
 `output/` is created by each run and is not part of the repository.
 
+## Search the chunks
+
+`rag/embed.py` embeds a run's `text_chunks.jsonl` and `table_chunks.jsonl` with a local Ollama embedding model (`ollama pull nomic-embed-text`, 274 MB) and finds the chunks closest to a question:
+
+```bash
+.venv\Scripts\python.exe -m rag.embed output\<run>                # writes rag_index.npy + rag_index.jsonl in that folder
+.venv\Scripts\python.exe -m rag.embed output\<run> "a question"   # the 5 closest chunks, with their pages
+```
+
+`<run>` is a run folder (every PDF in it) or one PDF's folder.
+
 ## Code layout
 
 | Path | What it does |
