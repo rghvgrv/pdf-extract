@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Extract: what to know, an architect's view</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --card: #ffffff; --ink: #1d1d1b; --muted: #5f5e58; --line: #e2e0d8;
+    --accent: #2f5d8a; --why: #1f7a4d; --whynot: #a3472f; --chip: #eeece5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1d; --ink: #ecebe6; --muted: #a5a39b; --line: #34332f;
+            --accent: #7fb0e0; --why: #6cc597; --whynot: #e8917a; --chip: #2a2a27; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header, main, footer { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 48px; padding-bottom: 8px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 1.4rem; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 0; }
+  p.lead { font-size: 1.12rem; color: var(--muted); margin: 0 0 16px; }
+  code { font: 0.88em ui-monospace, Consolas, monospace; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
+  nav a { text-decoration: none; background: var(--chip); color: var(--ink); padding: 4px 12px; border-radius: 999px; font-size: 0.9rem; }
+  nav a:hover { background: var(--line); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 20px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 1.5rem; line-height: 1.2; }
+  .stat span { color: var(--muted); font-size: 0.88rem; }
+
+  /* pipeline diagram */
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 16px 0; }
+  .step { flex: 1 1 120px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; position: relative; }
+  .step small { color: var(--muted); display: block; font-size: 0.8rem; line-height: 1.35; margin-top: 4px; }
+  .step .n { font-weight: 700; color: var(--accent); margin-right: 4px; }
+  .step.llm { border-style: dashed; }
+  .legend { font-size: 0.85rem; color: var(--muted); }
+
+  .layers { display: grid; grid-template-columns: 160px 1fr; gap: 6px 14px; margin: 16px 0; font-size: 0.95rem; }
+  .layers div:nth-child(odd) { font-weight: 600; }
+  .layers div:nth-child(even) { color: var(--muted); }
+
+  /* Q&A cards */
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+  summary { cursor: pointer; padding: 14px 16px; list-style: none; display: flex; gap: 10px; align-items: baseline; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "+"; color: var(--accent); font-weight: 700; width: 12px; flex: none; }
+  details[open] summary::before { content: "\2212"; }
+  summary h3 { flex: 1; }
+  summary .tag { font-size: 0.75rem; color: var(--muted); background: var(--chip); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+  .body { padding: 0 16px 16px 38px; }
+  .answer { margin: 0 0 12px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .why, .whynot { border-radius: 8px; padding: 10px 14px; background: var(--bg); }
+  .why { border-left: 4px solid var(--why); }
+  .whynot { border-left: 4px solid var(--whynot); }
+  .why h4, .whynot h4 { margin: 0 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
+  .why h4 { color: var(--why); } .whynot h4 { color: var(--whynot); }
+  .why ul, .whynot ul { margin: 0; padding-left: 18px; }
+  .where { margin-top: 10px; font-size: 0.85rem; color: var(--muted); }
+  @media (max-width: 680px) { .cols { grid-template-columns: 1fr; } .layers { grid-template-columns: 1fr; } }
+
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 0.93rem; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--chip); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .fit { color: var(--why); font-weight: 600; } .nofit { color: var(--whynot); font-weight: 600; }
+
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 12px 0; }
+  ol.steps > li { counter-increment: s; position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 12px 52px; margin: 8px 0; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--card); font-weight: 700; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; }
+  ol.steps b { display: block; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font: 0.88rem/1.5 ui-monospace, Consolas, monospace; }
+  .note { background: var(--card); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+  .status-on { color: var(--why); font-weight: 600; white-space: nowrap; }
+  .status-idea { color: var(--whynot); font-weight: 600; white-space: nowrap; }
+  td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .toolbar { display: flex; gap: 8px; margin: 8px 0; }
+  button { font: inherit; font-size: 0.85rem; background: var(--chip); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+  footer { color: var(--muted); font-size: 0.85rem; padding-top: 40px; padding-bottom: 48px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>PDF Extract: what you should know</h1>
+  <p class="lead">An architect's walk-through of the project: what it is, how it is built, and for each big decision <em>why</em> it was made and <em>why not</em> (what it costs, what was rejected, where it breaks).</p>
+  <nav>
+    <a href="#tldr">In 60 seconds</a>
+    <a href="#shape">Shape of the system</a>
+    <a href="#steps">Step by step: why each piece</a>
+    <a href="#docling">Why Docling, step by step</a>
+    <a href="#tokens">Tokens: how many, how counted</a>
+    <a href="#reduce">Where to cut calls</a>
+    <a href="#built">New: vision skip + cache</a>
+    <a href="#verify">Verification and evals</a>
+    <a href="#pending">Pending work and flaws</a>
+    <a href="#interview">Interview prep</a>
+    <a href="#decisions">Decisions: why / why not</a>
+    <a href="#ops">Running it</a>
+    <a href="#risks">Risks</a>
+    <a href="#fit">When to use it</a>
+  </nav>
+</header>
+
+<main>
+
+<section id="tldr">
+  <h2>In 60 seconds</h2>
+  <p>PDF Extract turns PDFs into <strong>Markdown, JSON, CSV and RAG-ready chunks</strong>, on your own machine. Its one non-negotiable rule: <strong>every table value and every vector-chart number comes from the PDF's own text and drawings, never from OCR or a language model.</strong> Models only <em>locate</em> things (Docling) or <em>answer questions</em> whose answers get checked (Ollama). Every run ends by measuring how much of the PDF actually reached the output.</p>
+  <div class="stats">
+    <div class="stat"><b>23 / 23</b><span>table layouts structurally correct on <code>table_structures_test.pdf</code></span></div>
+    <div class="stat"><b>99.98 %</b><span>text kept on the same PDF (100 % on <code>sample-tables.pdf</code>)</span></div>
+    <div class="stat"><b>0</b><span>network calls at run time, 0 money per page</span></div>
+    <div class="stat"><b>7</b><span>pipeline steps per PDF, each optional part fails soft</span></div>
+    <div class="stat"><b>3</b><span>places an LLM is used, all optional and checked</span></div>
+  </div>
+  <p>Three ways in: the command line <code>extract_pdfs.py</code>, a local web UI (<code>python -m ui</code>, port 8765), and two small RAG scripts (<code>rag/embed.py</code>, <code>rag/ask.py</code>) that search and answer from a run's chunks.</p>
+</section>
+
+<section id="shape">
+  <h2>Shape of the system</h2>
+
+  <h3>The pipeline: seven steps per PDF (<code>pdf_extract/pipeline.py</code>)</h3>
+  <div class="flow">
+    <div class="step"><span class="n">1</span>Parse<small>PyMuPDF opens; scanned pages cleaned + PaddleOCR; Docling layout + reading order</small></div>
+    <div class="step"><span class="n">2</span>Clean text<small>watermarks, headers / footers, split paragraphs, ligatures</small></div>
+    <div class="step"><span class="n">3</span>Tables<small>own grid from PDF words + ruling lines; merge over pages; recover missed</small></div>
+    <div class="step"><span class="n">4</span>Images + charts<small>vector charts read from drawings; OCR, QR; vision model optional</small></div>
+    <div class="step"><span class="n">5</span>Markdown<small><code>document.md</code>, contacts, chunks</small></div>
+    <div class="step llm"><span class="n">6</span>Analysis<small>qwen2.5:7b summary + key facts (optional)</small></div>
+    <div class="step"><span class="n">7</span>Accuracy<small>words kept per page, table confidence, facts verified, <code>rebuilt.pdf</code></small></div>
+  </div>
+  <p class="legend">Dashed box = needs Ollama. Tables (step 3) and pictures (step 4) can also ask the vision model, but only for a few checked integers or picture descriptions.</p>
+
+  <h3>Who does what</h3>
+  <div class="layers">
+    <div>Docling</div><div>Where things are: text blocks, tables, pictures, reading order. Not trusted for values.</div>
+    <div>PyMuPDF</div><div>The truth: exact characters, fonts, colours, ruling lines, vector paths, page rendering.</div>
+    <div>PaddleOCR</div><div>Scanned pages and text inside pictures (oneDNN off on CPU).</div>
+    <div>OpenCV</div><div>Scan clean-up (deskew, lighting, noise, rotation), QR and barcodes.</div>
+    <div>Ollama</div><div>Optional local models: <code>qwen2.5:7b</code> text, <code>qwen2.5vl:7b</code> vision, <code>nomic-embed-text</code> + <code>qwen2.5:3b</code> for RAG.</div>
+    <div>FastAPI + React</div><div>Local UI: one Docling worker process, job queue, memory gate, live progress, built frontend committed.</div>
+  </div>
+
+  <h3>Code map</h3>
+  <table>
+    <tr><th>Path</th><th>Role</th><th>Size</th></tr>
+    <tr><td><code>extract_pdfs.py</code></td><td>CLI: find PDFs, run each, batch summary</td><td>~210 lines</td></tr>
+    <tr><td><code>pdf_extract/</code></td><td>one module per step / concern; <code>config.py</code> holds every tunable, <code>prompts.py</code> every prompt</td><td>~4,300 lines</td></tr>
+    <tr><td><code>pdf_extract/tables/</code></td><td>lines → words → grid → meaning → read → output / merge / recover; <code>form.py</code> for payslip-style forms</td><td>~2,400 lines (the heart)</td></tr>
+    <tr><td><code>ui/</code></td><td>FastAPI server + React/Vite frontend (<code>dist/</code> committed)</td><td>~1,400 + ~2,300 lines</td></tr>
+    <tr><td><code>rag/</code></td><td>embed chunks, search, answer with citation check</td><td>~140 lines</td></tr>
+    <tr><td><code>test_extract_pdfs.py</code>, <code>evaluate_extraction.py</code>, <code>tests/</code>, <code>e2e/</code></td><td>regression checks, scoring against a known PDF, pytest, Playwright</td><td></td></tr>
+  </table>
+  <p>Dependencies point one way: <code>config</code> / <code>prompts</code> / <code>text</code> at the bottom, <code>tables</code>, <code>images</code>, <code>charts</code> in the middle, <code>pipeline</code> on top, CLI and UI above. No import cycles.</p>
+</section>
+
+<section id="steps">
+  <h2>Step by step: what each step does, why, why not, and its token cost</h2>
+  <p>A PDF goes through these seven steps in order (<code>pipeline.process_pdf()</code>). Steps 1, 2, 5 and 7 never call a language model. Step 3 rarely does, step 4 once per kept picture, step 6 once or more per document.</p>
+  <table>
+    <tr><th>#</th><th>Step: what happens</th><th>Why this way</th><th>Why not the alternative</th><th class="num">LLM tokens</th></tr>
+    <tr><td>1</td><td><b>Parse.</b> PyMuPDF opens the file. A page with fewer than 50 characters of text is treated as scanned: rendered at 300 dpi, deskewed, lighting flattened, denoised, rotated, OCR'd by PaddleOCR into an invisible text layer. Then Docling finds layout and reading order. PDF facts (metadata, links, form fields, attachments) are read.</td><td>Cleaning scans before OCR raises OCR accuracy, and the text layer lets the rest of the pipeline treat scans like digital pages.</td><td>Docling's page OCR is available (<code>--scan-ocr docling</code>) but skips the clean-up; Tesseract needs a system install and is weaker on noisy scans.</td><td class="num">0</td></tr>
+    <tr><td>2</td><td><b>Clean text.</b> Remove watermarks (rotated, faint, tiled, repeated), move headers / footers / page numbers out of the body, join paragraphs split over columns or pages, fix ligatures, soft hyphens, letter spacing.</td><td>Chunks for RAG must not contain "CONFIDENTIAL" or "Page 3 of 11" in every paragraph; all rules are measurable (angle, opacity, repeat share).</td><td>An LLM cleanup pass would cost thousands of tokens per page and could change words.</td><td class="num">0</td></tr>
+    <tr><td>3</td><td><b>Tables.</b> Docling's box → grown to the ruled area → split if two tables sit side by side → words from PyMuPDF → columns and rows from lines or white space → rules decide title / header rows, field lists, wrapped rows → merge over pages → recover tables Docling missed.</td><td>Exact values (core rule). Rules are fast, repeatable, testable.</td><td>TableFormer cells slip on spans; Camelot / Tabula miss merged headers. Asking a model for values breaks the core rule.</td><td class="num">0, or ≤ 8,192 per <em>unsure</em> table (1 of 53 in tests), cached</td></tr>
+    <tr><td>4</td><td><b>Images + charts.</b> Skip tiny (&lt; 64 px), background, repeated and decorative pictures. Read vector charts from the drawing. PaddleOCR text, QR / barcodes. Then, unless <code>--no-vision</code>, the vision model describes each kept picture and gives raster-chart data.</td><td>Skipping saves both disk and vision calls; vector charts give exact numbers.</td><td>Sending every picture to the model would cost ~3,800 tokens each, including logos and background images.</td><td class="num">≤ ~3,800 per kept picture</td></tr>
+    <tr><td>5</td><td><b>Markdown + chunks.</b> Docling's per-page markdown with our tables, chart data and picture descriptions swapped in; <code>text_chunks.jsonl</code> (≤ 2,000 characters, section heading attached) and <code>table_chunks.jsonl</code> (header repeated in every piece).</td><td>Tables chunked apart from text, so a row is never retrieved without its column names.</td><td>Fixed-size chunking cuts tables and sections in the middle.</td><td class="num">0</td></tr>
+    <tr><td>6</td><td><b>Analysis.</b> <code>qwen2.5:7b</code> gives title, type, issuer, date, summary, key facts. Long documents are split into page groups (see <a href="#tokens">Tokens</a>).</td><td>Only part where language understanding is needed and nothing can be read from the file.</td><td>Cloud models would be better but break privacy.</td><td class="num">≤ 8,192 × calls</td></tr>
+    <tr><td>7</td><td><b>Accuracy.</b> Share of PDF words found per page, OCR and table confidence, every key fact searched in the text; <code>rebuilt.pdf</code> compared page by page.</td><td>Silent loss is the worst RAG failure; this makes it visible.</td><td>An LLM judge would cost tokens and is not reproducible.</td><td class="num">0</td></tr>
+  </table>
+</section>
+
+<section id="docling">
+  <h2>Why Docling, step by step</h2>
+  <p>The choice follows from the requirements, one filter at a time:</p>
+  <ol class="steps">
+    <li><b>Documents must stay on the machine.</b> Azure Document Intelligence, AWS Textract and Google Document AI are out: data leaves, cost per page.</li>
+    <li><b>We need more than characters.</b> PyMuPDF gives every character with its position and font, but it cannot say "this is a table", "this is a heading", "these are two columns, read left first". That needs a layout model.</li>
+    <li><b>Candidates:</b> Docling, Marker, Unstructured (hi_res), PyMuPDF4LLM, Nougat.</li>
+    <li><b>Licence filter.</b> Marker: GPL-3 code and model weights restricted for commercial use. PyMuPDF4LLM: AGPL and no layout model at all.</li>
+    <li><b>Quality filter.</b> Unstructured hi_res: heavier and weaker on tables. Nougat: trained on academic papers, slow, can hallucinate text.</li>
+    <li><b>What is left: Docling.</b> MIT licence, runs on CPU, layout model with multi-column reading order, TableFormer table boxes, picture classifier (chart, logo, signature...).</li>
+    <li><b>But it is trusted only for "where".</b> Docling's table cells come from a model matching text to positions; they slip on merged cells and multi-level headers. So Docling says <em>where</em> a table is, and the grid and every value come from PyMuPDF's words and lines.</li>
+    <li><b>Costs accepted.</b> About 2 GB RAM per worker, a model download on first run, and table boxes that are sometimes cut short or missed, so the code grows boxes to the ruled area and recovers missed tables itself (<code>tables/recover.py</code>).</li>
+  </ol>
+  <p>The same chain picks the rest: <b>PyMuPDF</b> (fastest exact characters + drawings, AGPL accepted for internal use), <b>PaddleOCR</b> (best open accuracy on real scans, pip install, Apache-2.0), <b>Ollama</b> (one installer, JSON mode, local HTTP), <b>qwen2.5 7B</b> (most consistent structured JSON at a size a laptop can run).</p>
+</section>
+
+<section id="tokens">
+  <h2>Tokens: where they go, how many, how we count them</h2>
+
+  <h3>1. Where tokens are spent</h3>
+  <p>Only these calls use a language model. Every call has <code>num_ctx = 8,192</code>, so <strong>no single call can exceed 8,192 tokens</strong> (input + output). Temperature is 0: same input, same answer.</p>
+  <table>
+    <tr><th>Call</th><th>Model</th><th>When</th><th class="num">Input</th><th class="num">Output cap</th><th class="num">Max per call</th></tr>
+    <tr><td>Analysis (step 6)</td><td><code>qwen2.5:7b</code></td><td>every PDF unless <code>--no-llm</code></td><td class="num">≤ 6,092 text + ~170–330 prompt</td><td class="num">1,500</td><td class="num">~7,900 (cap 8,192)</td></tr>
+    <tr><td>Picture (step 4)</td><td><code>qwen2.5vl:7b</code></td><td>every kept picture unless <code>--no-vision</code></td><td class="num">≤ ~1,370 image + ~400 prompt</td><td class="num">2,000</td><td class="num">~3,800</td></tr>
+    <tr><td>Table layout (step 3)</td><td><code>qwen2.5vl:7b</code></td><td>only tables the rules are unsure of</td><td class="num">≤ ~2,120 image + ~300 prompt + ≤ 40 rows</td><td class="num">300</td><td class="num">1,500–5,000 (cap 8,192)</td></tr>
+    <tr><td>RAG embed</td><td><code>nomic-embed-text</code></td><td><code>rag.embed</code>, once per run</td><td class="num">one chunk (≤ 2,000 chars) each</td><td class="num">vector</td><td class="num">~700 per chunk</td></tr>
+    <tr><td>RAG answer</td><td><code>qwen2.5:3b</code></td><td>per question, if best score ≥ 0.60</td><td class="num">5 chunks ≈ ≤ 3,500</td><td class="num">model default</td><td class="num">cap 8,192</td></tr>
+  </table>
+
+  <h3>2. How the budget is derived</h3>
+<pre>context per call         8,192   LLM_CONTEXT_TOKENS
+ − room for the answer   1,500   LLM_ANSWER_TOKENS
+ − prompt instructions     600   PROMPT_TEMPLATE_TOKENS
+ = document text budget  6,092   MAX_PROMPT_TOKENS  (per analysis call)
+
+picture:  long side ≤ 1,024 px; Qwen2.5-VL = 1 token per 28 × 28 px
+          (1024 / 28)² ≈ 1,337 image tokens + ~400 prompt + 2,000 answer ≈ 3,800
+table:    long side ≤ 1,280 px → (1280 / 28)² ≈ 2,090 image tokens (wide tables 500–900)</pre>
+
+  <h3>3. How tokens are counted: two numbers</h3>
+  <ol class="steps">
+    <li><b>Before the call: an estimate, to plan.</b> Ollama does not fail when a prompt is too long; it <em>silently cuts</em> it. So the text must be sized before sending. <code>text.token_estimate()</code>:
+<pre>tokens ≈ digits + non-ASCII characters + (all other characters) / 3.0</pre>
+    Why: Qwen's tokenizer makes every digit, and most non-ASCII characters (€, ✓, ²), a token of its own. Table-heavy text is full of digits.</li>
+    <li><b>Worked example:</b> <code>Revenue 2024: €1,234</code> is 20 characters. Digits: 8 (<code>2024</code>, <code>1234</code>). Non-ASCII: 1 (<code>€</code>). Other: 11 → 11 / 3 = 3.7. Estimate: 8 + 1 + 3.7 ≈ <strong>13 tokens</strong>. The old rule "3.5 characters per token" said 20 / 3.5 ≈ 6: half the real count.</li>
+    <li><b>Why the change mattered.</b> On <code>table_structures_test.pdf</code> the old rule was off by 2.5×: all 3 prompts were cut at the context, and the model answered "type: unknown". The new estimate gave 22,782 tokens against Ollama's real 22,745: <strong>within 1 %</strong>.</li>
+    <li><b>After the call: the real count, to report.</b> Ollama returns <code>prompt_eval_count</code> (input) and <code>eval_count</code> (output). <code>llm.count_usage()</code> adds them per use, and every run writes them to <code>document.json → processing.tokens.byUse</code> (analysis / pictures / tables). If the real input plus the answer room is over 8,192, the run warns "prompt larger than planned".</li>
+    <li><b>Cheap savings before counting.</b> <code>markdown.llm_text()</code> collapses padded table cells (<code>|&nbsp;&nbsp;&nbsp;&nbsp;345 |</code>) and drops HTML comments: spaces cost tokens and carry no meaning.</li>
+  </ol>
+
+  <h3>4. How a long document is analysed, step by step</h3>
+  <ol class="steps">
+    <li><b>Per-page text.</b> Each page's markdown, padding removed, tagged <code>[Page N]</code>.</li>
+    <li><b>Estimate each page</b> with the formula above.</li>
+    <li><b>Pack pages into groups</b> of ≤ 6,092 estimated tokens (<code>analysis.group_pages()</code>). A page bigger than the budget is split at paragraphs, at 90 % of the size, because density varies inside a page.</li>
+    <li><b>One call per group</b> (<code>SECTION_PROMPT</code>): a summary of that part plus its key facts.</li>
+    <li><b>One final call</b> (<code>ANALYSIS_PROMPT</code>) whose 6,092-token budget is filled in this order: outline of headings (≤ 1/7), PDF properties / logos / bookmarks (≤ 1/10), part summaries (≤ 35 %), then the start of the document text up to the limit (<code>text.fit_tokens()</code>).</li>
+    <li><b>Merge key facts</b> from all calls, removing duplicates and collecting their pages.</li>
+    <li><b>If the answer hit the 1,500-token cap</b>, <code>llm.close_cut_json()</code> keeps it up to the last complete value instead of throwing the whole answer away.</li>
+    <li><b>Step 7 checks every key fact</b> against the text and flags those it cannot find.</li>
+  </ol>
+
+  <h3>5. How many tokens per document</h3>
+<pre>max tokens ≤ 8,192 × A  +  3,800 × P  +  8,192 × T
+
+A = analysis calls = 1                    if text ≤ 6,092 tokens, or --fast
+                   = page groups + 1      otherwise           (0 with --no-llm)
+P = kept pictures that still need the model  (not vector charts, decoded codes, logos with OCR text)
+                                          (0 with --no-vision; 0 on a re-run: cached)
+T = tables the rules are unsure of        (0 with --table-llm off or --no-vision; 0 on a re-run: cached)
+A = 0 on a re-run as well: analysis answers are cached</pre>
+  <table>
+    <tr><th>Document</th><th class="num">A</th><th class="num">P</th><th class="num">T</th><th class="num">Upper bound</th><th class="num">Measured</th></tr>
+    <tr><td><code>embedded-images-tables.pdf</code>, 1 page, 2 pictures</td><td class="num">1</td><td class="num">2</td><td class="num">0</td><td class="num">~15,800</td><td class="num">1,306 in + 573 out (vision did not load: memory)</td></tr>
+    <tr><td><code>sample-tables.pdf</code>, 11 pages, 29 tables</td><td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">8,192</td><td class="num">6,313 in + 672 out</td></tr>
+    <tr><td><code>table_structures_test.pdf</code>, 11 pages, 23 tables</td><td class="num">5</td><td class="num">1</td><td class="num">1</td><td class="num">~53,000</td><td class="num">~22,800 analysis input, est.</td></tr>
+    <tr><td>100-page report, 40 pictures, 5 unsure tables</td><td class="num">17</td><td class="num">40</td><td class="num">5</td><td class="num">~330,000</td><td class="num">–</td></tr>
+    <tr><td>same report with <code>--fast</code></td><td class="num">1</td><td class="num">40</td><td class="num">5</td><td class="num">~200,000</td><td class="num">–</td></tr>
+    <tr><td>same report with <code>--fast --no-vision</code></td><td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">~8,200</td><td class="num">–</td></tr>
+  </table>
+  <div class="note"><strong>Money is 0</strong> (all local). The real cost is <strong>time and RAM</strong>: analysis took 3 to 31 minutes per document on this 16 GB CPU laptop, and the 7B models need 6 to 10 GB free. On a long document, <strong>pictures dominate</strong>: 40 pictures ≈ 152,000 of the 330,000 tokens.</div>
+</section>
+
+<section id="reduce">
+  <h2>Where we can reduce calls and tokens</h2>
+  <p>Ranked by tokens saved on a picture-heavy long document. "Available" works today with a flag or setting. "Built" was added on 2026-12-21 (see <a href="#built">How the two new savings work</a>). "Idea" needs a code change, so measure it before trusting the number.</p>
+  <table>
+    <tr><th>#</th><th>Change</th><th class="num">Saves</th><th>Trade-off</th><th>Status</th></tr>
+    <tr><td>1</td><td><code>--no-vision</code> for RAG ingestion</td><td class="num">all P and T: ~3,800 per picture</td><td>No picture descriptions, no raster-chart data. Text, tables, vector charts unchanged.</td><td class="status-on">Available</td></tr>
+    <tr><td>2</td><td><code>--fast</code>: one analysis call on the start of the text</td><td class="num">A from groups + 1 to 1 (100 pages: 17 → 1 calls, ~130,000 tokens)</td><td>Summary and key facts only from the first ~6,000 tokens.</td><td class="status-on">Available</td></tr>
+    <tr><td>3</td><td>Skip the vision call for pictures already solved without a model: vector charts read from the drawing, decoded QR / barcodes, logos with OCR text</td><td class="num">~3,800 per such picture</td><td>Those pictures get no free-text description.</td><td class="status-on">Built</td></tr>
+    <tr><td>4</td><td>Cache picture and analysis answers by hash (as table answers already were): SHA-256 of model + prompt + options + picture bytes, in <code>output/.llm_cache</code></td><td class="num">100 % of LLM tokens on a re-run of the same PDF</td><td>A cache folder to clear when prompts change (bump a version number).</td><td class="status-on">Built</td></tr>
+    <tr><td>5</td><td>Shrink picture size: <code>VISION_MAX_SIDE_PX</code> 1,024 → 768</td><td class="num">image tokens ~1,337 → ~752 (−44 %) per picture</td><td>Small chart labels and fine print may become unreadable.</td><td class="status-on">Available (setting)</td></tr>
+    <tr><td>6</td><td>Final analysis call: send outline + part summaries + first page only, not the full text budget again</td><td class="num">~3,000–4,000 per long document</td><td>Less raw text for title / issuer / date, which mostly sit on page 1 anyway.</td><td class="status-idea">Idea</td></tr>
+    <tr><td>7</td><td>Lower <code>LLM_ANSWER_TOKENS</code> (1,500) if key facts are capped at 15</td><td class="num">frees context for text, fewer groups</td><td>More answers cut short (already handled by <code>close_cut_json</code>).</td><td class="status-on">Available (setting)</td></tr>
+    <tr><td>8</td><td>Table layout calls: keep <code>--table-llm auto</code> (default)</td><td class="num">only unsure tables asked: 1 of 53 in tests</td><td><code>always</code> would ask every table; <code>off</code> trusts rules fully.</td><td class="status-on">Already done</td></tr>
+    <tr><td>9</td><td>Bigger context (<code>LLM_CONTEXT_TOKENS</code> 16k)</td><td class="num">fewer calls, fewer repeated instructions</td><td>Not fewer text tokens, and more RAM: not advised on this laptop.</td><td class="status-on">Available, not advised</td></tr>
+  </table>
+  <div class="note">Rule of thumb: for <strong>RAG ingestion</strong> run <code>--no-vision --fast</code> (≤ ~8,200 tokens per document, any length). For a <strong>human-facing summary</strong> keep full analysis: the vision skip and the answer cache (both built) already cut its cost, and idea 6 would cut more.</div>
+</section>
+
+<section id="built">
+  <h2>New: vision skip and answer cache (built 2026-12-21)</h2>
+  <p>Two of the savings ideas are now in the code. Neither changes any table value, text or vector-chart number. They only decide when a model is asked.</p>
+
+  <h3>A. Vision skip: don't ask the model what the PDF already told us</h3>
+  <ol class="steps">
+    <li><b>Where:</b> step 4, inside <code>images.process_images()</code>, just before the vision call. A new function <code>images.vision_not_needed(e)</code> returns a reason, or <code>None</code> when the model should still be asked.</li>
+    <li><b>Rule 1: vector chart.</b> If the chart was already read from the drawing (<code>e["chart"]</code> is set; before the vision call only the vector reader can set it), its numbers are exact. The model would only add a description, and its chart data is ignored for vector charts anyway.</li>
+    <li><b>Rule 2: decoded code.</b> Docling classed it as a QR code or barcode <em>and</em> OpenCV decoded it. The decoded value is the content. A QR code that did not decode is still sent.</li>
+    <li><b>Rule 3: logo with text.</b> A logo whose OCR text is not empty. The analysis step already prefers a logo's OCR text over its description.</li>
+    <li><b>Traceability:</b> the image entry in <code>document.json</code> gets <code>"visionSkipped": "&lt;reason&gt;"</code>, and the console shows <code>-&gt; vision model not asked: …</code>.</li>
+    <li><b>Saving:</b> about 3,800 tokens (≤ 8,192 hard cap) per skipped picture, plus one vision-model run on the CPU. On <code>embedded-images-tables.pdf</code> that is 1 of 2 picture calls (the vector chart).</li>
+  </ol>
+<pre>if settings.vision and not tiny and (skip := vision_not_needed(e)):
+    e["visionSkipped"] = skip
+    run.info(f"   -> vision model not asked: {skip}")
+elif settings.vision and not tiny:
+    ...ask_vision(...)          # unchanged</pre>
+
+  <h3>B. Answer cache: a re-run asks nothing again</h3>
+  <ol class="steps">
+    <li><b>Why it is safe:</b> every call runs at temperature 0, so the same model, prompt, picture and options give the same answer. Table-layout answers were already cached this way. Now analysis and picture answers are too.</li>
+    <li><b>Key:</b> <code>SHA-256(json([model, prompt, options]) + picture bytes)</code>. Change the prompt text, the model name, the context size, the answer cap or the picture size, and the key changes, so the model is asked again.</li>
+    <li><b>Where:</b> one helper, <code>llm.chat_json()</code>, used by <code>ask_vision()</code> and <code>ask_llm_json()</code>. Files go to <code>output/.llm_cache/&lt;hash&gt;.json</code> and hold the reply text plus its real input and output token counts.</li>
+    <li><b>What is not kept:</b> failed calls (exceptions) and replies that are not JSON. Those are asked again next time.</li>
+    <li><b>On a hit:</b> the same post-processing runs on the stored reply, so warnings ("answer cut at 1,500 tokens") are the same. The tokens reported as spent are <strong>0</strong>, and <code>document.json → processing.tokens.byUse.&lt;use&gt;.cached</code> counts the hits.</li>
+    <li><b>Corrupt or half-written file</b> (a cancelled run): reading fails, so it counts as a miss and is overwritten.</li>
+    <li><b>To ask afresh:</b> delete <code>output/.llm_cache</code>.</li>
+  </ol>
+
+  <div class="cols">
+    <div class="why"><h4>Why</h4><ul>
+      <li>Pictures dominate long documents: each skip saves ~3,800 tokens.</li>
+      <li>Re-runs (rule tweaks, "Run again" in the UI, test cycles) cost 0 tokens and minutes less.</li>
+      <li>About 40 lines, no new dependency, same pattern as the table cache.</li></ul></div>
+    <div class="whynot"><h4>Why not / cost</h4><ul>
+      <li>Skipped pictures get no free-text description in <code>document.md</code> or the chart chunk.</li>
+      <li>The cache key holds the model <em>name</em>, not its digest. A re-pulled model with the same tag gives old answers until the cache is deleted.</li>
+      <li>No size limit or expiry; the folder only grows.</li></ul></div>
+  </div>
+
+  <h3>How the two features were verified</h3>
+  <table>
+    <tr><th>Check</th><th>What it proves</th><th>Result</th></tr>
+    <tr><td><code>test_llm_cache</code> (new, in <code>test_extract_pdfs.py</code>, fake <code>ollama.chat</code>)</td><td>Same question twice = 1 model call, the second spends 0 tokens and counts <code>cached: 1</code>. Another model name = a new call. Non-JSON reply = not kept, asked again.</td><td>pass</td></tr>
+    <tr><td><code>test_vision_skip</code> (new)</td><td>Each of the 3 rules skips; a photo, an undecoded QR code and a logo with blank OCR are still asked.</td><td>pass</td></tr>
+    <tr><td><code>tests/test_hooks.py</code> fixture</td><td>Now sends the cache to a temp folder, so mocked-model tests can't be fooled by an earlier run's cache.</td><td>updated</td></tr>
+    <tr><td>Full regression <code>test_extract_pdfs.py</code></td><td>Nothing else broke</td><td><code>all checks passed</code></td></tr>
+    <tr><td>Byte-identical outputs, 3 test PDFs, <code>--no-llm --no-vision</code>, before vs after</td><td>The no-model path is untouched</td><td class="fit">15 / 15 files identical; eval 23/23 tables, 99.76 % content, 99.19 % precision, 99.98 % text</td></tr>
+    <tr><td>Full pipeline twice on <code>embedded-images-tables.pdf</code>, vision on, fake model</td><td>Run 1: the raster chart is asked, the vector chart is skipped (<code>visionSkipped: "chart read from the vector drawing"</code>): 2 calls instead of 3. Run 2: <strong>0 model calls</strong>, tokens 0, <code>cached: 1</code> for pictures and analysis</td><td class="fit">pass</td></tr>
+    <tr><td>pytest: <code>test_hooks</code> (defaults, checkpoints, merged parts), <code>test_rag</code></td><td>Mocked-model and RAG tests still pass</td><td class="fit">6 passed</td></tr>
+    <tr><td>Live run with Ollama</td><td>Real models with real answers</td><td class="nofit">not run (the 7B models need 6–10 GB free RAM)</td></tr>
+  </table>
+</section>
+
+<section id="verify">
+  <h2>How we verify and test: every layer</h2>
+  <p>The test strategy follows from one design choice: <strong>the pipeline is deterministic</strong>. Values come from the PDF's own text, rules not models, and LLMs run at temperature 0 with checked answers. So outputs can be compared exactly, and ground truth can come from the PDF itself instead of hand labels.</p>
+
+  <h3>The layers, fastest first</h3>
+  <table>
+    <tr><th>#</th><th>Layer</th><th>Command / where</th><th>What it checks</th><th class="num">Time</th></tr>
+    <tr><td>1</td><td><b>Fast regression checks</b> (no Docling, no LLM)</td><td><code>python test_extract_pdfs.py</code> → <code>all checks passed</code></td><td>15 checks: table structure on <code>sample-tables.pdf</code> read straight from PyMuPDF, captions split over pages, continuation needs the same caption, table and text chunk sizes, the embedded-PDF chart + 42-cell table, a <em>generated</em> page of bar / stacked / horizontal / pie charts with known values, LLM token budget, cut-JSON repair, watermark residue, invoice lines not a field list, a made-up payslip read as a form, dashed cut-line not a header, answer cache, vision skip</td><td class="num">~1 min</td></tr>
+    <tr><td>2</td><td><b>Pipeline tests with real Docling</b> (pytest)</td><td><code>uv run pytest tests/</code></td><td>Two-column reading order (3), fill-in forms (2), hooks: events, cancel, low-memory stop, models from settings, table boxes, merged-table parts (13), tables over two pages and footers that are amounts (3), rebuild round-trip (2), same-date stacked rows never joined, not even by the LLM (4), RAG chunk loading, search order and number check (3), UI backend API, cancel, memory, system check</td><td class="num">~30 min</td></tr>
+    <tr><td>3</td><td><b>Golden-PDF evaluation</b></td><td><code>evaluate_extraction.py Doc/table_structures_test.pdf output/&lt;run&gt;/…</code></td><td>Ground truth from the PDF's own text layer: for each of 23 labelled table layouts, structure correct?, table words kept, extra words (precision); text kept outside the page footer</td><td class="num">seconds</td></tr>
+    <tr><td>4</td><td><b>Refactor guard</b></td><td>run the 3 PDFs before and after, diff the outputs</td><td><code>document.md</code>, <code>tables/</code>, <code>charts/</code>, <code>table_chunks.jsonl</code> must be byte-identical</td><td class="num">~6 min</td></tr>
+    <tr><td>5</td><td><b>Self-check in every run</b> (runtime eval)</td><td><code>accuracy.py</code> → <code>document.json → quality</code></td><td>Per page: share of the PDF's words in <code>document.md</code> (watermarks, headers and footers left out), &lt; 90 % → "to check". Low-confidence tables, estimated chart values, OCR confidence &lt; 0.85, key facts not found in the text: all go to <code>quality.toCheck</code></td><td class="num">seconds</td></tr>
+    <tr><td>6</td><td><b>Rebuild round-trip</b></td><td><code>rebuild.py</code> → <code>rebuilt.pdf</code>, <code>rebuild.json</code></td><td>Draws the document again from the extracted data only, then scores words of the original found <em>in place</em> per page, plus ink-difference pictures (red: only in original, blue: only in rebuilt)</td><td class="num">seconds</td></tr>
+    <tr><td>7</td><td><b>LLM guardrails</b> (evals at run time)</td><td><code>tables/meaning.check_meaning()</code>, <code>accuracy.py</code>, <code>rag/ask.check()</code></td><td>Table answer rejected if out of range (title 0–2, header 0–4), if it leaves no data rows, or if a "title" row holds several cells. Key facts verified in the text. RAG: every number in the answer must be in a cited chunk; best score &lt; 0.60 → no answer.</td><td class="num">0</td></tr>
+    <tr><td>8</td><td><b>Browser end-to-end</b> (Playwright)</td><td><code>cd ui/web &amp;&amp; npx playwright test</code></td><td>20 tests on port 8766 with a fresh data folder: quick run reaches 100 % with 29 tables, quality numbers on screen <em>equal</em> <code>document.json</code>, report opens offline, cancel / retry, not-enough-memory paths, Ollama stopped, history delete</td><td class="num">~3 min</td></tr>
+  </table>
+
+  <h3>The golden numbers (and what each one means)</h3>
+  <table>
+    <tr><th>Metric</th><th class="num">Value</th><th>How it is computed</th></tr>
+    <tr><td>Tables structurally correct</td><td class="num">23 / 23</td><td>Each labelled table layout in <code>table_structures_test.pdf</code> found, with the right rows × columns, header and cell placement</td></tr>
+    <tr><td>Table content retention</td><td class="num">99.76 %</td><td>Words of each PDF table region found in the extracted table (recall)</td></tr>
+    <tr><td>Table precision</td><td class="num">99.19 %</td><td>Extracted table words that really belong to that table (no words pulled in from outside)</td></tr>
+    <tr><td>Text retention, no footer</td><td class="num">99.98 % (5,136 / 5,137)</td><td>Words of the page text found in <code>document.md</code></td></tr>
+    <tr><td><code>sample-tables.pdf</code></td><td class="num">29 tables, 0 charts</td><td>Count check: no table lost, no table mistaken for a chart</td></tr>
+    <tr><td>Embedded PDF</td><td class="num">42 / 42 cells</td><td>Every cell exact; the vector chart's values exact</td></tr>
+  </table>
+
+  <h3>Testing techniques worth naming</h3>
+  <ol class="steps">
+    <li><b>Ground truth from the source.</b> The PDF's text layer is the answer key, so the evals need no hand-labelled cells. The test PDF is labelled only at the table level (<code>S1 [SIMPLE]</code>, <code>C3 [COMPLEX]</code>…).</li>
+    <li><b>Synthetic fixtures.</b> PyMuPDF draws test pages with known values (charts, a payslip, two-column pages, tables over two pages), so each edge case has an exact expected answer and no private documents are needed.</li>
+    <li><b>Mocked models.</b> <code>ollama.chat</code> is replaced by a fake that records what was sent, which proves which model got which prompt without running a 7B model. A closed port simulates "Ollama down".</li>
+    <li><b>Golden-master / snapshot.</b> Byte-identical outputs before and after a refactor.</li>
+    <li><b>Property-style rules.</b> "A row that puts a number under a number is never joined as wrapped text", tested on the grid, the page-break merge <em>and</em> the LLM path.</li>
+    <li><b>Runtime self-evaluation.</b> Every production run scores itself (retention, rebuild score) and lists what a human should check.</li>
+  </ol>
+</section>
+
+<section id="pending">
+  <h2>Pending work and flaws (honest list)</h2>
+  <h3>Flaws in the project today</h3>
+  <table>
+    <tr><th>#</th><th>Flaw</th><th>Impact</th><th>Fix / next step</th></tr>
+    <tr><td>1</td><td>Table rules are tuned on <strong>3 test PDFs</strong>; there is no labelled corpus of real documents</td><td>New layouts can break silently except for the retention score</td><td>Build a golden set (30–50 real PDFs, tables checked by hand) and track metrics per commit</td></tr>
+    <tr><td>2</td><td><strong>No CI</strong>: every test is run by hand; the pytest suite takes ~30 min</td><td>Regressions are caught only when someone remembers to run them</td><td>CI on push for the 1-minute checks; nightly for pytest + eval</td></tr>
+    <tr><td>3</td><td><code>evaluate_extraction.py</code> is <strong>specific to one PDF</strong> (heading regexes, watermark colour <code>0xBBBBBB</code>)</td><td>Cannot score other documents</td><td>A general scorer reading an expected-tables JSON per PDF</td></tr>
+    <tr><td>4</td><td><strong>No RAG evaluation set</strong>: <code>MIN_SCORE = 0.60</code> was set from 6 questions</td><td>Refusal and recall rates unknown</td><td>50+ questions with known answer chunks: recall@5, MRR, answer exact-match, refusal precision</td></tr>
+    <tr><td>5</td><td>LLM output <strong>quality is not scored</strong>: summaries and picture descriptions have no metric; the key-fact check only proves the value appears somewhere</td><td>A right number with a wrong label passes</td><td>Check the field label near the value; sample human review</td></tr>
+    <tr><td>6</td><td><strong>Scanned PDFs</strong>: tables fall back to TableFormer cells; text retention cannot be measured (OCR vs OCR)</td><td>The "exact values" promise does not hold for scans</td><td>Label scanned tables as such in the output; add a scanned test PDF with known values</td></tr>
+    <tr><td>7</td><td>Token estimate is a <strong>heuristic</strong>; overflow is only detected after the call</td><td>A rare prompt may still be cut by Ollama</td><td>Use the real Qwen tokenizer for budgeting</td></tr>
+    <tr><td>8</td><td><strong>PyMuPDF is AGPL</strong></td><td>Cannot ship in closed-source software as is</td><td>Commercial licence, or swap to pypdfium2 + pdfplumber</td></tr>
+    <tr><td>9</td><td><code>INPUT_PDF</code> is an <strong>absolute <code>D:\</code> path</strong> in <code>config.py</code></td><td>The no-argument run fails on other machines</td><td>Default it to <code>None</code> (the <code>Doc/</code> folder)</td></tr>
+    <tr><td>10</td><td><strong>One process, one job, CPU only</strong>; 7B models often fail for memory on a 16 GB laptop</td><td>Slow; AI features often missing</td><td>Run Ollama on another machine or a GPU; 3B models where quality allows</td></tr>
+    <tr><td>11</td><td>Charts: donut, exploded, 3D, gradient bars not read from drawings</td><td>Those need the vision model, and their values are estimates</td><td>Add readers when such PDFs show up</td></tr>
+    <tr><td>12</td><td>Merged-cell spans in the UI are approximate where wrapped rows were joined</td><td>The outline on the PDF may be off by a row</td><td>Map spans through the row joins</td></tr>
+  </table>
+
+  <h3>Flaws in the two new features</h3>
+  <table>
+    <tr><th>Flaw</th><th>Impact</th><th>Fix</th></tr>
+    <tr><td>Cache key uses the model <em>name</em>, not its digest</td><td>After <code>ollama pull</code> of a newer model with the same tag, old answers come back</td><td>Add the digest from <code>ollama.list()</code> to the key (one call per run)</td></tr>
+    <tr><td>No size limit, no expiry, no <code>--no-cache</code> flag</td><td>The folder grows; asking afresh means deleting it by hand</td><td>A flag when someone needs it</td></tr>
+    <tr><td>UI "Run again" now reuses model answers when nothing changed</td><td>It is no longer a fresh model call; text, tables and charts are still re-extracted</td><td>Say so in the UI, or bypass the cache on Run again</td></tr>
+    <tr><td>Token totals on a cached run are 0</td><td>Comparing token use across runs must also look at <code>cached</code></td><td>Also report "tokens saved"</td></tr>
+    <tr><td>Two cache mechanisms (tables: <code>.table_llm_cache</code>, others: <code>.llm_cache</code>)</td><td>Two folders to clear</td><td>Move the table call onto <code>chat_json()</code></td></tr>
+    <tr><td>Skipped pictures get no description</td><td>A vector chart's chunk has its data but no sentence about it</td><td>Write a one-line description from the chart data, at no model cost</td></tr>
+    <tr><td>Verified with mocked models only</td><td>The real Ollama path ran no live test this session</td><td>One live run with free RAM, then run it again to see <code>cached</code> hits</td></tr>
+  </table>
+
+  <h3>Pending (built in pieces, not finished)</h3>
+  <ul>
+    <li>Savings idea 6: smaller final analysis call (outline + part summaries + first page).</li>
+    <li>RAG: no reranker, no hybrid keyword search, no evaluation set; numpy linear scan (fine to thousands of chunks).</li>
+    <li>Branch <code>text-chunks</code> holds the RAG work (3 commits ahead of <code>main</code>: text chunks, embeddings, answers) and is not merged. Today's vision skip and cache sit uncommitted on a new branch, <code>vision-skip-llm-cache</code> (from <code>text-chunks</code>), so <code>text-chunks</code> itself is untouched.</li>
+  </ul>
+</section>
+
+<section id="interview">
+  <h2>Interview prep: questions and crisp answers</h2>
+  <div class="note"><strong>30-second pitch.</strong> "I built a local PDF extraction pipeline for RAG where every table value and chart number is guaranteed to come from the PDF's own text and drawings, never from OCR or a model. Docling finds the layout, PyMuPDF gives the exact characters and lines, my own grid engine builds the tables, and small local LLMs only answer checked questions. It scores 23 of 23 table layouts correct and keeps 99.98 % of the text. Every run measures its own loss and redraws the PDF from the extracted data to prove it."</div>
+
+  <details><summary><h3>How do you know the tables are correct?</h3></summary><div class="body"><p class="answer">Three ways. Offline: a golden PDF with 23 labelled table layouts, scored by structure, recall (99.76 %) and precision (99.19 %), with the PDF's own text layer as the answer key. In every run: per-page word retention and per-table confidence, with doubtful tables listed under <code>toCheck</code>. And visually: <code>rebuilt.pdf</code> is drawn from the extracted data only and compared word-by-word in place with the original.</p></div></details>
+
+  <details><summary><h3>How do you stop the LLM from hallucinating numbers?</h3></summary><div class="body"><p class="answer">By design it never writes a value. For tables it answers a few integers (header rows, title rows), and those are range-checked against the grid and rejected if they don't fit. Key facts are searched for in the extracted text and flagged if missing. In RAG, the model must cite chunks, every number in its answer is looked up in the cited chunks, and below a similarity of 0.60 the model isn't asked at all.</p></div></details>
+
+  <details><summary><h3>Why not just send every page to GPT-4o or Gemini?</h3></summary><div class="body"><p class="answer">Three reasons: privacy (payslips and statements must not leave the machine), exactness (a vision model reads digits from pixels and can change them; the text layer is exact), and cost (per page, per run). Trade-off accepted: weaker summaries and descriptions, and CPU time.</p></div></details>
+
+  <details><summary><h3>How do you control token use?</h3></summary><div class="body"><p class="answer">Every call is capped at 8,192 tokens. Text is budgeted before sending with a Qwen-specific estimate (digits and non-ASCII count as one token each), which was within 1 % of the real count where a naive rule was 2.5× off. Long documents are packed into page groups of ≤ 6,092 tokens. Tables ask the model only when the rules are unsure (1 of 53). Pictures already solved without a model skip it (~3,800 tokens each). All answers are cached by hash, so a re-run costs 0. Real counts from Ollama are recorded per use in <code>document.json</code>.</p></div></details>
+
+  <details><summary><h3>Why is caching LLM answers correct here?</h3></summary><div class="body"><p class="answer">Temperature 0 makes the answer a function of the inputs, and the key hashes all of them: model, prompt, options, picture bytes. Any change to a prompt or setting changes the key. The known hole is a re-pulled model under the same name; the fix is adding the model digest to the key.</p></div></details>
+
+  <details><summary><h3>What was a measurement that changed a design decision?</h3></summary><div class="body"><p class="answer">Two. (1) The "3.5 characters per token" rule was 2.5× off on table-heavy text: Ollama silently cut all 3 prompts and the model answered "type: unknown". Measuring against Ollama's own count led to the digit-aware estimate. (2) MinerU, a second engine, was removed because its table values come from models, so it could never meet the exact-values rule, and it cost a second 2 GB environment.</p></div></details>
+
+  <details><summary><h3>How do you test without real customer documents?</h3></summary><div class="body"><p class="answer">With synthetic PDFs drawn in code with known values (charts, a payslip, two-column pages, tables over pages), three public test PDFs, mocked model calls, and byte-identical output snapshots for refactors.</p></div></details>
+
+  <details><summary><h3>What is the biggest weakness, and what would you do next?</h3></summary><div class="body"><p class="answer">The rules are tuned on three PDFs. Next: a 30–50 document golden set with hand-checked tables, a general scorer, CI running the fast checks on every push, and a RAG question set measuring recall@5 and answer accuracy before tuning <code>MIN_SCORE</code>.</p></div></details>
+
+  <details><summary><h3>How would you scale it to many users?</h3></summary><div class="body"><p class="answer">Today it is deliberately one process, one job. To scale: a job queue with N stateless workers (each ~2 GB for Docling), models on a GPU inference server, the shared answer cache in object storage, a vector database instead of numpy, and auth in front of the UI. Docling, PyMuPDF and the rules already run per document, so they parallelise cleanly.</p></div></details>
+
+  <details><summary><h3>Why write your own table engine instead of using a library?</h3></summary><div class="body"><p class="answer">Camelot and Tabula handle lattice or stream only and miss merged multi-level headers; TableFormer cells match text by position and slip on spans. None covered ruled, partly ruled and borderless tables, title rows, wrapped rows, side-by-side tables and page continuations with exact values. The cost is ~2,400 lines of rules to maintain and the overfitting risk, managed by the eval and the regression checks.</p></div></details>
+
+  <details><summary><h3>What happens when Ollama is down or out of memory?</h3></summary><div class="body"><p class="answer">Everything optional fails soft: text, tables and vector charts come out identical; the run lists what it could not do. The UI checks free memory first and picks a lighter preset; a run that runs short stops after its current step and keeps its files. The tests simulate this with a closed port.</p></div></details>
+</section>
+
+<section id="decisions">
+  <h2>Decisions: why, and why not</h2>
+  <p>Click a question. Green is the case for the decision; red is its cost, the alternative that was rejected, or where it stops working.</p>
+  <div class="toolbar"><button onclick="toggleAll(true)">Open all</button><button onclick="toggleAll(false)">Close all</button></div>
+
+  <details open>
+    <summary><h3>Why are table values never taken from OCR or a model?</h3><span class="tag">core rule</span></summary>
+    <div class="body">
+      <p class="answer">Because the output feeds RAG answers that quote numbers back to people. A digital PDF already contains the exact characters; OCR and models can turn <code>8</code> into <code>3</code> or invent a cell. So Docling only says <em>where</em> a table is, and the grid is built from PyMuPDF's words and ruling lines.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Digits are exact by construction, not by luck.</li>
+          <li>Deterministic: same PDF, same CSV, so tests can compare byte for byte.</li>
+          <li>Works without any model running.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Scanned pages have no text layer: their tables fall back to Docling's TableFormer cells, which this rule cannot protect.</li>
+          <li>A custom grid builder is ~2,400 lines of rules to own and maintain.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>pdf_extract/tables/</code>, <code>arch/decisions.md</code> (R1)</p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why a home-grown table engine instead of Camelot, Tabula or TableFormer cells?</h3><span class="tag">tables</span></summary>
+    <div class="body">
+      <p class="answer">The existing tools each covered part of the problem. Camelot/Tabula do lattice or stream only, need Ghostscript or Java, and miss merged multi-level headers. TableFormer cells match text by position and slip on spans. The own engine handles ruled, partly ruled and borderless tables, merged cells, title rows, wrapped rows, tables side by side and tables running over pages.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>23 / 23 layouts correct on the structure test PDF; 29 tables, all high confidence, on <code>sample-tables.pdf</code>.</li>
+          <li>Every decision is a rule you can read, test and debug.</li>
+          <li>Doubtful tables are flagged, not silently guessed.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li><strong>Rules are tuned on three test PDFs.</strong> New layouts may need new rules: overfitting is the main long-term risk.</li>
+          <li>Many thresholds in <code>config.py</code> (gaps in points, repeat shares) are empirical.</li>
+          <li>Each fix risks regressions elsewhere, hence the strict test routine.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>tables/grid.py</code>, <code>tables/meaning.py</code>, <code>tables/merge.py</code>, <code>tables/recover.py</code></p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why is the LLM only allowed to answer questions, never write values?</h3><span class="tag">LLM</span></summary>
+    <div class="body">
+      <p class="answer">The model is used in exactly three places: document analysis (summary, key facts), picture descriptions / raster charts, and unsure table layouts. For tables it answers a few integers (how many header rows, title rows, field list or not), and the answer is rejected if it does not fit the grid. Key facts are searched for in the text and flagged if missing.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>A wrong answer is detectable, so it cannot silently corrupt data.</li>
+          <li>Temperature 0 and capped context (8,192 tokens) keep cost and behaviour bounded.</li>
+          <li>Table answers are cached, so a re-run costs nothing.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Less help on badly broken grids, where a model could guess better than rules.</li>
+          <li>Key-fact check proves the value appears in the text, not that it means what the model says.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>arch/llm-usage.md</code>, <code>pdf_extract/llm.py</code>, <code>tables/meaning.py</code></p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why local only (Docling + Ollama) instead of cloud document AI or GPT-class APIs?</h3><span class="tag">privacy</span></summary>
+    <div class="body">
+      <p class="answer">Documents must stay on the machine (payslips, statements, contracts). Azure Document Intelligence, Textract and Google Document AI were rejected because data leaves and they cost per page; cloud LLMs for the same reason.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>No data leaves; no API keys; zero cost per page.</li>
+          <li>Runs offline after the first model download.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Time is the real cost on CPU: 1 to 3 min per 10 pages without LLM, 3 to 31 min more for analysis.</li>
+          <li>7B models need 6 to 10 GB free RAM and often fail to load on a 16 GB laptop.</li>
+          <li>Cloud models give better summaries and picture descriptions.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why Docling for layout?</h3><span class="tag">library</span></summary>
+    <div class="body">
+      <p class="answer">MIT licence, a layout model with reading order (multi-column), TableFormer table boxes and a picture classifier, all on CPU.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Marker: GPL-3 code and restricted weights.</li>
+          <li>Unstructured hi_res: heavier, weaker tables. Nougat: papers only, can hallucinate.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Heavy: about 2 GB RAM per worker and a model download on first run.</li>
+          <li>Its table boxes are sometimes cut short or miss tables, so the code grows boxes and recovers missed tables itself.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why PyMuPDF for low-level access?</h3><span class="tag">library · licence</span></summary>
+    <div class="body">
+      <p class="answer">Fast C core with character-level font, colour and flag data (<code>rawdict</code>), vector drawings (<code>get_drawings</code>) and rendering in one library.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>pdfplumber / pdfminer.six: pure Python, much slower, no rendering.</li>
+          <li>pypdf: no positions, no drawings.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li><strong>AGPL-3.0.</strong> Fine for internal use. Shipping inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why read charts from vector drawings first?</h3><span class="tag">charts</span></summary>
+    <div class="body">
+      <p class="answer">A chart drawn as vectors already contains its geometry. Fitting the axis from tick labels and measuring bars, stacks, pie slice areas and points gives exact numbers with no model.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Exact to the axis; line, scatter (linear and log), grouped / stacked / horizontal bars, pies.</li>
+          <li>Several charts in one picture are separated and titled.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Donut, exploded and 3D charts, gradient / pattern bars and bars without a value axis are not covered.</li>
+          <li>Raster charts need the vision model, and its values are marked as estimated.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>pdf_extract/charts.py</code></p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why does every optional part "fail soft"?</h3><span class="tag">resilience</span></summary>
+    <div class="body">
+      <p class="answer">OCR, Ollama and the picture classifier can be missing or out of memory. The run still writes text, tables and vector charts, identical to a run without them, and lists what it could not do.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>On this laptop Ollama often fails for memory; that must not break extraction.</li>
+          <li><code>--no-llm --no-vision</code> gives the same core output, fast.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Failures become warnings; someone has to read <code>quality.toCheck</code>.</li>
+          <li>A batch can "succeed" with half its features missing.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why a self-check and a rebuilt PDF on every run?</h3><span class="tag">quality</span></summary>
+    <div class="body">
+      <p class="answer">Silent loss is the worst failure for RAG: a missing paragraph is never searched. Each run measures the share of the PDF's words found in the output per page, table confidence, OCR confidence and whether key facts are in the text. It also draws <code>rebuilt.pdf</code> from the extracted data only and compares it with the original page by page.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Loss is visible per page, with difference pictures.</li>
+          <li>Costs a few seconds per document.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Word retention says words are present, not that they are in the right cell or order.</li>
+          <li>Scanned pages only get OCR confidence, since their "PDF words" come from OCR too.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>pdf_extract/accuracy.py</code>, <code>pdf_extract/rebuild.py</code></p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why does the UI run Docling in a separate worker process?</h3><span class="tag">UI</span></summary>
+    <div class="body">
+      <p class="answer">The FastAPI server keeps a queue and one spawned worker that loads models once and runs one job at a time, with heartbeat, a memory gate (picks a lighter mode when RAM is short) and cancel by killing the process tree.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>A crash or memory blow-up in Docling cannot take down the server.</li>
+          <li>Cancel works even inside a C call; the worker is recycled to return memory.</li>
+          <li>The built frontend is committed, so running the UI needs no Node.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>One job at a time: a local tool, not a service. No auth; binds to <code>127.0.0.1</code> only.</li>
+          <li>Committed <code>dist/</code> must be rebuilt by hand after frontend changes.</li></ul></div>
+      </div>
+      <p class="where">Where: <code>ui/server/jobs.py</code>, <code>ui/server/worker.py</code>, <code>ui/server/memory.py</code></p>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why RAG with plain numpy and no vector database?</h3><span class="tag">RAG</span></summary>
+    <div class="body">
+      <p class="answer"><code>rag/embed.py</code> embeds <code>text_chunks.jsonl</code> and <code>table_chunks.jsonl</code> with <code>nomic-embed-text</code>, stores unit vectors in <code>rag_index.npy</code>, and searches by dot product. <code>rag/ask.py</code> gives the 5 closest chunks to <code>qwen2.5:3b</code>, which must cite them; every number in the answer is looked up in the cited chunks.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Two files of ~70 lines, no new service, enough for a few documents.</li>
+          <li>Tables are chunked separately with the header repeated, so a row is never read without its columns.</li>
+          <li>Below a score of 0.60 the model is not asked: "The documents do not say."</li>
+          <li>3B model chosen because 7B often does not fit in memory.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Linear scan: fine for thousands of chunks, not millions. A vector DB is the upgrade path.</li>
+          <li><code>MIN_SCORE</code> was set from 6 test questions; it needs a real question set.</li>
+          <li>The number check catches invented numbers, not a right number with the wrong meaning.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why plain Python constants instead of a config file or plugin system?</h3><span class="tag">simplicity</span></summary>
+    <div class="body">
+      <p class="answer">Every tunable value lives in <code>pdf_extract/config.py</code>, every prompt in <code>prompts.py</code>, per-run options in a <code>Settings</code> dataclass. The 5,000-line single script was split into one module per step, with no framework.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>One place to look; readable diffs; no loader code.</li>
+          <li>Each module is small and testable on its own.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Changing a threshold means editing code.</li>
+          <li><code>INPUT_PDF</code> holds an absolute <code>D:\</code> path, so it must be edited on another machine (arguments avoid this).</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>Why was MinerU removed?</h3><span class="tag">history</span></summary>
+    <div class="body">
+      <p class="answer">MinerU ran for a while as a second engine in the UI with a comparison screen. Its table values come from its models, not the text layer, so they never met the core rule; it also needed a second Python 3.12 environment and about 2 GB of models.</p>
+      <div class="cols">
+        <div class="why"><h4>Why remove</h4><ul><li>One engine, one environment, one truth.</li></ul></div>
+        <div class="whynot"><h4>Cost</h4><ul><li>No second opinion to compare tables against.</li></ul></div>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary><h3>How is correctness guarded?</h3><span class="tag">testing</span></summary>
+    <div class="body">
+      <p class="answer"><code>test_extract_pdfs.py</code> must print <code>all checks passed</code>. For table or text changes, <code>evaluate_extraction.py</code> must still give 23 / 23 tables and ≥ 99.9 % text retention, and <code>sample-tables.pdf</code> must still give 29 tables and no charts. A refactor must leave the three test PDFs' outputs byte-identical.</p>
+      <div class="cols">
+        <div class="why"><h4>Why</h4><ul>
+          <li>Determinism makes byte comparison possible, the strongest refactor check.</li>
+          <li>Generated PDFs (charts, payslip, two-column page) test cases the real PDFs lack.</li></ul></div>
+        <div class="whynot"><h4>Why not</h4><ul>
+          <li>Three real test PDFs is a small corpus; passing does not prove new layouts work.</li>
+          <li>The pytest suite runs real extractions: about 30 min.</li></ul></div>
+      </div>
+    </div>
+  </details>
+</section>
+
+<section id="ops">
+  <h2>Running it</h2>
+  <table>
+    <tr><th>Goal</th><th>Command (Windows, from the repo folder)</th></tr>
+    <tr><td>Fast run, no Ollama</td><td><code>.venv\Scripts\python.exe extract_pdfs.py Doc --no-llm --no-vision</code></td></tr>
+    <tr><td>Full run</td><td><code>.venv\Scripts\python.exe extract_pdfs.py report.pdf</code></td></tr>
+    <tr><td>Web UI</td><td><code>.venv\Scripts\python.exe -m ui</code> → http://127.0.0.1:8765</td></tr>
+    <tr><td>Search / ask</td><td><code>python -m rag.embed output\&lt;run&gt;</code>, then <code>python -m rag.ask output\&lt;run&gt; "question"</code></td></tr>
+    <tr><td>Regression check</td><td><code>.venv\Scripts\python.exe test_extract_pdfs.py</code></td></tr>
+  </table>
+  <p>Output goes to <code>output/&lt;date-time&gt;/Doc_&lt;name&gt;/</code>: <code>document.md</code>, <code>document.json</code>, <code>tables/</code>, <code>charts/</code>, <code>images/</code>, <code>table_chunks.jsonl</code>, <code>text_chunks.jsonl</code>, <code>rebuilt.pdf</code>, <code>rebuild.json</code>. <code>output/</code> is never committed.</p>
+</section>
+
+<section id="risks">
+  <h2>Risks an architect would watch</h2>
+  <table>
+    <tr><th>Risk</th><th>Why it matters</th><th>Mitigation today / next step</th></tr>
+    <tr><td>Rules overfit to three test PDFs</td><td>New bank statements, invoices or reports may break table rules</td><td><code>toCheck</code> list + text-kept score; next: grow a labelled corpus of real PDFs</td></tr>
+    <tr><td>AGPL (PyMuPDF)</td><td>Blocks closed-source distribution</td><td>Internal use OK; buy licence or swap the low-level layer before shipping</td></tr>
+    <tr><td>Memory on laptops</td><td>7B models and Docling compete for 16 GB</td><td>Fail soft, UI memory gate, 3B for RAG; next: run models on another box</td></tr>
+    <tr><td>CPU time</td><td>Minutes per document, worse with OCR off oneDNN</td><td><code>--fast</code>, <code>--no-vision</code>; GPU or a working Paddle build would help</td></tr>
+    <tr><td>Scanned PDFs</td><td>Core "exact values" rule does not apply to them</td><td>OCR confidence reported; check those tables by hand</td></tr>
+    <tr><td>Single process, one job</td><td>Not a multi-user service</td><td>By design; a queue + workers would be a different product</td></tr>
+    <tr><td>RAG thresholds from tiny samples</td><td><code>MIN_SCORE</code> 0.60 from 6 questions</td><td>Measure on a real question set</td></tr>
+  </table>
+</section>
+
+<section id="fit">
+  <h2>When to use it, and when not</h2>
+  <table>
+    <tr><th>Situation</th><th>Fit</th><th>Reason</th></tr>
+    <tr><td>Private digital PDFs with tables, for RAG or analysis</td><td class="fit">Good</td><td>Exactly what it was built for: exact values, chunks with headers</td></tr>
+    <tr><td>Payslips, forms, statements on one machine</td><td class="fit">Good</td><td>Form fields read as label / value; nothing leaves the laptop</td></tr>
+    <tr><td>Reports with vector charts</td><td class="fit">Good</td><td>Chart numbers exact from the drawing</td></tr>
+    <tr><td>Mostly scanned or photographed documents</td><td class="nofit">Weak</td><td>OCR-based; table values not guaranteed exact</td></tr>
+    <tr><td>High-volume, multi-user server</td><td class="nofit">No</td><td>One process, CPU-bound, no auth</td></tr>
+    <tr><td>Closed-source commercial product</td><td class="nofit">Not as is</td><td>PyMuPDF AGPL licence</td></tr>
+    <tr><td>Best possible summaries and picture descriptions</td><td class="nofit">Weak</td><td>Small local models; cloud models are better (but break privacy)</td></tr>
+  </table>
+</section>
+
+</main>
+
+<footer>
+  Sources: <code>README.md</code>, <code>arch/decisions.md</code>, <code>arch/flowchart.md</code>, <code>arch/llm-usage.md</code>, <code>ui/NOTES.md</code> and the code on branch <code>text-chunks</code>, December 2026. Numbers are from the project's own test runs.
+</footer>
+
+<script>
+  function toggleAll(open) { document.querySelectorAll("details").forEach(d => d.open = open); }
+</script>
+</body>
+</html>
