@@ -128,6 +128,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `document.json` | everything: file facts, analysis, tables, images, charts, watermarks, headers / footers, quality report, links, form fields, every text item's box and font size |
 | `analysis.json` | the LLM analysis on its own |
 | `table_chunks.jsonl` | one RAG chunk per table and per chart (long tables split by rows, header repeated): caption, page, markdown, notes |
+| `text_chunks.jsonl` | RAG chunks of the text, tables and chart data left out (they are in `table_chunks.jsonl`): one per section, a long one split at paragraphs to at most 2000 characters, each with its section heading and pages |
 | `tables/` | `table_N.csv` + `table_N.json` |
 | `charts/` | `chart_N.csv` + `chart_N.json` |
 | `images/` | `image_N.png` |
@@ -137,6 +138,25 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `rebuild.json`, `rebuild/` | the page-by-page comparison of `rebuilt.pdf` with the original: scores, missing / moved / extra words, and `page_N.png` difference pictures |
 
 `output/` is created by each run and is not part of the repository.
+
+## Search the chunks
+
+`rag/embed.py` embeds a run's `text_chunks.jsonl` and `table_chunks.jsonl` with a local Ollama embedding model (`ollama pull nomic-embed-text`, 274 MB) and finds the chunks closest to a question:
+
+```bash
+.venv\Scripts\python.exe -m rag.embed output\<run>                # writes rag_index.npy + rag_index.jsonl in that folder
+.venv\Scripts\python.exe -m rag.embed output\<run> "a question"   # the 5 closest chunks, with their pages
+```
+
+`<run>` is a run folder (every PDF in it) or one PDF's folder.
+
+`rag/ask.py` answers a question from those chunks with a small local model (`ollama pull qwen2.5:3b`, 1.9 GB) and checks the answer:
+
+```bash
+.venv\Scripts\python.exe -m rag.ask output\<run> "a question"
+```
+
+The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every number in its answer is then looked up in the chunks it cites, and any it cannot find there is flagged. When no chunk scores at least `MIN_SCORE` (0.60) the model is not asked and the answer is "The documents do not say." The check catches a number the model made up or took from the wrong chunk, not a right number given the wrong meaning; read the cited chunk for anything that matters.
 
 ## Code layout
 

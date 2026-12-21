@@ -25,7 +25,7 @@ from pdf_extract.tables.extract import extract_tables
 from pdf_extract.images import process_images
 from pdf_extract.llm import LLM_USAGE
 from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip, signature_markdown, visual_lines)
-from pdf_extract.markdown import join_pages, page_markdowns
+from pdf_extract.markdown import join_pages, page_markdowns, text_chunks
 from pdf_extract.analysis import analyse
 from pdf_extract.accuracy import accuracy_report
 from pdf_extract.rebuild import rebuild_and_compare, text_items
@@ -263,6 +263,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                     pages_md[n] += f"\n\n<!-- form fields -->\n\n{lines}"
             markdown = join_pages(pages_md)
             (paths["out"] / "document.md").write_text(markdown, encoding="utf-8")
+            with open(paths["out"] / "text_chunks.jsonl", "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(c, ensure_ascii=False) + "\n" for c in text_chunks(pages_md, pdf_path.name))
             contacts = find_contacts(
                 contact_sources(facts, pdf, pages_md, entries))
             notes.append(f"{len(markdown):,} characters; {plural(len(contacts['emails']), 'e-mail address')}, "

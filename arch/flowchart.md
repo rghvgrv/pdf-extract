@@ -33,7 +33,7 @@ flowchart TD
     S6 -- no --> S6a[qwen2.5:7b summary,<br/>type, key facts]
     S6 -- yes --> S7
     S6a --> S7[7. ACCURACY CHECK]
-    S7 --> W[Write document.md, document.json,<br/>analysis.json, tables/, charts/,<br/>images/, table_chunks.jsonl]
+    S7 --> W[Write document.md, document.json,<br/>analysis.json, tables/, charts/,<br/>images/, table_chunks.jsonl,<br/>text_chunks.jsonl]
     W --> E
     E -- all done --> Z([batch_summary.json])
 ```

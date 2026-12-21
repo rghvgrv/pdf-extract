@@ -100,3 +100,15 @@ Answer these questions about the table. Return ONLY JSON:
 - groupRows: the numbers of rows below the header that are a heading for the rows under
   them (e.g. a site, account or category name), not data. [] if there are none.
 """
+
+
+ANSWER_PROMPT = """Question: <<QUESTION>>
+
+Answer it using ONLY the numbered excerpts from PDF documents below. Tables are in Markdown: find the row and the column the question asks about and read the cell where they meet.
+
+<<EXCERPTS>>
+
+Write the answer as one or two full sentences. Copy numbers, amounts, dates and names exactly as written in the excerpts. After each sentence put the number of the excerpt it comes from in brackets, like: The rate is $10.00 [2]. If the excerpts hold nothing about the question, say so.
+
+Question: <<QUESTION>>
+Answer:"""

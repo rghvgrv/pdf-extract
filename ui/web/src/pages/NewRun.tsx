@@ -210,7 +210,7 @@ export default function NewRun() {
           end={<div className="out">
             <strong>Output</strong>
             <code>document.md</code><code>document.json</code><code>tables/*.csv</code><code>charts/</code>
-            <code>table_chunks.jsonl</code>
+            <code>table_chunks.jsonl</code><code>text_chunks.jsonl</code>
           </div>} />
 
         {files.length > 0 && (
