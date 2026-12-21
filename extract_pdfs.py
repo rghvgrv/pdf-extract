@@ -47,6 +47,8 @@ Output per PDF, in output/<date-time>/<name>/:
     analysis.json       the LLM analysis on its own
     table_chunks.jsonl  one RAG chunk per table (long tables split by rows,
                         header repeated): caption, page, markdown, notes
+    text_chunks.jsonl   RAG chunks of the text without tables and chart data,
+                        one per section (split past 2000 characters)
     tables/             table_N.csv + table_N.json
     charts/             chart_N.csv + chart_N.json
     images/             image_N.png (images/skipped/ for skipped ones)

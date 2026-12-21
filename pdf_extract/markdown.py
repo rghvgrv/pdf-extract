@@ -1,9 +1,11 @@
-"""document.md: page markdown, pictures and charts in place."""
+"""document.md: page markdown, pictures and charts in place; RAG chunks of the text."""
 import re
+import textwrap
 
 from pdf_extract.config import IMAGE_PLACEHOLDER
 from pdf_extract.tables.output import table_to_markdown
 from pdf_extract.signatures import is_signature, signature_markdown
+from pdf_extract.text import page_range
 
 
 def image_markdown(e):
@@ -77,3 +79,45 @@ def llm_text(md):
     md = re.sub(r"<!-- page (\d+) -->", r"[Page \1]", md)
     md = re.sub(r"[ \t]{2,}", " ", md)     # padded table cells cost tokens, carry nothing
     return re.sub(r"<!--.*?-->", "", md, flags=re.S)
+
+
+TEXT_CHUNK_CHARS = 2000          # one RAG chunk of text; a longer section is split at paragraphs
+
+
+def text_chunks(pages_md, source):
+    """RAG chunks of the text, without tables and chart data (table_chunks.jsonl
+    has those): a new chunk at each heading, or when it would pass
+    TEXT_CHUNK_CHARS; each starts with its section heading and its pages, so it
+    reads on its own. A heading with no text under it joins the next one."""
+    out, section, blocks, pages, fresh = [], "", [], [], False
+
+    def close():
+        if blocks:
+            where = page_range(pages)
+            head = (f"{section}\n" if section else "") + f"(text from {source}, page {where})"
+            out.append({"id": f"{source}#text-{len(out) + 1}", "text": head + "\n\n" + "\n\n".join(blocks),
+                        "metadata": {"source": source, "type": "text", "chunkNumber": len(out) + 1,
+                                     "section": section, "pages": where}})
+        blocks.clear()
+        pages.clear()
+
+    for n, md in sorted(pages_md.items()):
+        for block in re.split(r"\n\s*\n", re.sub(r"<!--.*?-->", "", md, flags=re.S)):
+            block = "\n".join(ln for ln in block.splitlines() if not ln.lstrip().startswith("|")).strip()
+            heading = re.fullmatch(r"#{1,6}\s+(.+)", block)
+            if heading:
+                close()
+                section = f"{section} / {heading[1]}" if fresh else heading[1]
+                fresh = True
+                continue
+            budget = TEXT_CHUNK_CHARS - len(section) - len(source) - 40     # room for the heading lines
+            pieces = [block] if len(block) <= budget else \
+                [p for ln in block.splitlines() for p in textwrap.wrap(ln, budget)]
+            for piece in filter(None, pieces):
+                if blocks and sum(len(b) + 2 for b in blocks) + len(piece) > budget:
+                    close()
+                blocks.append(piece)
+                pages.append(n)
+                fresh = False
+    close()
+    return out

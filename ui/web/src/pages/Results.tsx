@@ -218,7 +218,7 @@ function ExportMenu({ id, doc }: { id: string; doc: Doc }) {
       <summary className="button">Export</summary>
       <div className="menu-items">
         <a href={`/api/jobs/${id}/export.zip`} download>Download zip</a>
-        {["document.md", "document.json", "analysis.json", "table_chunks.jsonl"].map((p) => (
+        {["document.md", "document.json", "analysis.json", "table_chunks.jsonl", "text_chunks.jsonl"].map((p) => (
           <a key={p} href={f(p)} download>{p}</a>))}
         {doc.tables.map((t) => <a key={t.csv} href={f(t.csv)} download>{t.csv}</a>)}
         {doc.charts.map((c) => <a key={c.csv} href={f(c.csv)} download>{c.csv}</a>)}

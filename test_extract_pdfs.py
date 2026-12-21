@@ -13,6 +13,7 @@ from pdf_extract.charts import vector_chart, vector_charts
 from pdf_extract.cleanup import fix_table_captions
 from pdf_extract.config import MAX_PROMPT_TOKENS
 from pdf_extract.llm import close_cut_json, parse_json_reply
+from pdf_extract.markdown import TEXT_CHUNK_CHARS, text_chunks
 from pdf_extract.tables.lines import _components, collect_segments, page_fills
 from pdf_extract.tables.merge import continues_on
 from pdf_extract.tables.output import TABLE_CHUNK_CHARS, table_chunks
@@ -111,6 +112,25 @@ def test_table_chunks():
         assert "| Year | mm |" in c["text"] and c["text"].endswith("Notes:\n(1) estimated")
     small = table_chunks([{**big, "rows": big["rows"][:3], "footnotes": []}], "a.pdf")
     assert [c["id"] for c in small] == ["a.pdf#table-1"] and "part" not in small[0]["text"]
+
+
+
+def test_text_chunks():
+    long_par = " ".join(f"word{i}" for i in range(700))         # one paragraph past the chunk size
+    pages = {1: "<!-- image -->\n\n## Intro\n\nHello world.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+                "## Part B\n\n### S5\n\nBody five.",
+             2: f"Still S5 on page 2.\n\n{long_par}\n\n## End\n\n- one\n- two"}
+    chunks = text_chunks(pages, "a.pdf")
+    assert all(len(c["text"]) <= TEXT_CHUNK_CHARS for c in chunks), [len(c["text"]) for c in chunks]
+    assert not any("|" in c["text"] or "<!--" in c["text"] for c in chunks)     # tables have their own chunks
+    assert chunks[0]["text"] == "Intro\n(text from a.pdf, page 1)\n\nHello world."
+    # a heading with nothing under it joins the next; a section goes on over the page break
+    assert chunks[1]["metadata"]["section"] == "Part B / S5" and chunks[1]["metadata"]["pages"] == "1-2"
+    assert [c["metadata"]["section"] for c in chunks[2:]] == ["Part B / S5"] * (len(chunks) - 3) + ["End"]
+    assert chunks[-1]["text"].endswith("- one\n- two") and chunks[-1]["id"] == f"a.pdf#text-{len(chunks)}"
+    body = " ".join(c["text"].split("\n\n", 1)[1] for c in chunks).split()
+    assert body == ["Hello", "world.", "Body", "five.", "Still", "S5", "on", "page", "2.",
+                    *long_par.split(), "-", "one", "-", "two"]                   # every word, once, in order
 
 
 def test_embedded_page():
@@ -448,6 +468,7 @@ if __name__ == "__main__":
     test_embedded_page()
     test_tables()
     test_table_chunks()
+    test_text_chunks()
     test_caption_split_across_pages()
     test_continuation_needs_same_caption()
     test_invoice_lines_not_field_list()

@@ -128,6 +128,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `document.json` | everything: file facts, analysis, tables, images, charts, watermarks, headers / footers, quality report, links, form fields, every text item's box and font size |
 | `analysis.json` | the LLM analysis on its own |
 | `table_chunks.jsonl` | one RAG chunk per table and per chart (long tables split by rows, header repeated): caption, page, markdown, notes |
+| `text_chunks.jsonl` | RAG chunks of the text, tables and chart data left out (they are in `table_chunks.jsonl`): one per section, a long one split at paragraphs to at most 2000 characters, each with its section heading and pages |
 | `tables/` | `table_N.csv` + `table_N.json` |
 | `charts/` | `chart_N.csv` + `chart_N.json` |
 | `images/` | `image_N.png` |

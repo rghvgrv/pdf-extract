@@ -20,7 +20,7 @@ flowchart LR
     CLI --> CV[OpenCV<br/>scan clean-up, QR / barcodes]
     CLI --> PO[PaddleOCR<br/>scans + picture text]
     CLI -. optional .-> OL[Ollama, local<br/>qwen2.5:7b text<br/>qwen2.5vl:7b vision]
-    CLI --> OUT[(output/date-time/Doc_name<br/>document.md / .json, tables, charts,<br/>images, table_chunks.jsonl)]
+    CLI --> OUT[(output/date-time/Doc_name<br/>document.md / .json, tables, charts,<br/>images, table_chunks.jsonl, text_chunks.jsonl)]
     OUT --> RAG[RAG index<br/>outside this project]
 ```
 
