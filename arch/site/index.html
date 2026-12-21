@@ -407,7 +407,7 @@ elif settings.vision and not tiny:
   <ul>
     <li>Savings idea 6: smaller final analysis call (outline + part summaries + first page).</li>
     <li>RAG: no reranker, no hybrid keyword search, no evaluation set; numpy linear scan (fine to thousands of chunks).</li>
-    <li>The RAG work (text chunks, embeddings, checked answers) is merged into <code>main</code> (#9). The vision skip and answer cache are in review on branch <code>vision-skip-llm-cache</code>.</li>
+    <li>The RAG work (text chunks, embeddings, checked answers) is merged into <code>main</code> (#9). The vision skip and answer cache are merged too (#10).</li>
   </ul>
 </section>
 
@@ -708,7 +708,7 @@ elif settings.vision and not tiny:
 </main>
 
 <footer>
-  Sources: <code>README.md</code>, <code>arch/decisions.md</code>, <code>arch/flowchart.md</code>, <code>arch/llm-usage.md</code>, <code>ui/NOTES.md</code> and the code on <code>main</code> plus branch <code>vision-skip-llm-cache</code>, December 2026. Kept in step with the architecture: any change to it updates this page in the same pull request. Numbers are from the project's own test runs.
+  Sources: <code>README.md</code>, <code>arch/decisions.md</code>, <code>arch/flowchart.md</code>, <code>arch/llm-usage.md</code>, <code>ui/NOTES.md</code> and the code on <code>main</code>, December 2026. Kept in step with the architecture: any change to it updates this page in the same pull request. Numbers are from the project's own test runs.
 </footer>
 
 <script>

@@ -4,6 +4,8 @@ Accurate, local PDF extraction: text, tables, charts, images and a short analysi
 
 Built on [Docling](https://github.com/docling-project/docling) (layout and reading order), [PyMuPDF](https://pymupdf.readthedocs.io/) (the PDF's own words, lines and drawings), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (scanned pages and pictures) and [Ollama](https://ollama.com/) (optional local LLMs: `qwen2.5:7b` for analysis, `qwen2.5vl:7b` for pictures). Everything runs on your machine.
 
+**Architecture explainer:** https://rghvgrv.github.io/pdf-extract/ (decisions with why / why not, token budget, verification and evals, known flaws).
+
 ## Features
 
 - **Text**: reading order (multi-column too: a page in two columns is read column by column, band by band, with a heading over both columns in its place), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text), text watermarks removed, a page Docling returns empty filled from the PDF's text layer (with a warning), paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
@@ -183,7 +185,7 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 
 ## Architecture
 
-See [`arch/`](arch/README.md): the pipeline [flowchart](arch/flowchart.md), [why each library was chosen](arch/decisions.md), and [where the LLM is used and how many tokens it can consume](arch/llm-usage.md).
+Explainer site: https://rghvgrv.github.io/pdf-extract/ (source `arch/site/index.html`, published from `main` by `.github/workflows/pages.yml`). See [`arch/`](arch/README.md): the pipeline [flowchart](arch/flowchart.md), [why each library was chosen](arch/decisions.md), and [where the LLM is used and how many tokens it can consume](arch/llm-usage.md).
 
 ## Results on the test PDFs
 
