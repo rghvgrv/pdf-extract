@@ -96,6 +96,18 @@ def decode_codes(path):
     return values
 
 
+def vision_not_needed(e):
+    """Why the vision model need not see this picture (~3,800 tokens saved): what it would
+    add is already read without a model. None when it should be asked."""
+    if e["chart"]:                  # before the vision call only a vector chart is set
+        return "chart read from the vector drawing"
+    if e["kind"] in ("qr_code", "bar_code") and e["codes"]:
+        return "code decoded"
+    if e["kind"] == "logo" and e["ocrText"].strip():
+        return "logo text read by OCR"
+    return None
+
+
 def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings, run):
     """One entry per Docling picture, in document order (skipped ones too, so
     they line up with the markdown's image placeholders)."""
@@ -251,7 +263,10 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
                 run.error(f"OCR failed on {name}: {ex}")
         e["codes"] = decode_codes(paths["images"] / name)
 
-        if settings.vision and not tiny:
+        if settings.vision and not tiny and (skip := vision_not_needed(e)):
+            e["visionSkipped"] = skip
+            run.info(f"   -> vision model not asked: {skip}")
+        elif settings.vision and not tiny:
             hint = f"An image classifier says it is a {kind.replace('_', ' ')}." if kind else ""
             if e.get("signatureEvidence"):
                 hint = ("It is probably a handwritten signature (" + "; ".join(e["signatureEvidence"])

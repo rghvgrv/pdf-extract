@@ -1,10 +1,11 @@
 """Calls to the local Ollama models, and their token usage."""
+import hashlib
 import io
 import json
 import re
 
-from pdf_extract.config import (LLM_ANSWER_TOKENS, LLM_CONTEXT_TOKENS, LLM_TEMPERATURE, TEXT_MODEL, VISION_ANSWER_TOKENS,
-    VISION_MAX_SIDE_PX, VISION_MODEL)
+from pdf_extract.config import (LLM_ANSWER_TOKENS, LLM_CACHE, LLM_CONTEXT_TOKENS, LLM_TEMPERATURE, TEXT_MODEL,
+    VISION_ANSWER_TOKENS, VISION_MAX_SIDE_PX, VISION_MODEL)
 from pdf_extract.prompts import VISION_PROMPT
 
 
@@ -16,6 +17,31 @@ def count_usage(use, response):
     u["calls"] += 1
     u["input"] += getattr(response, "prompt_eval_count", 0) or 0
     u["output"] += getattr(response, "eval_count", 0) or 0
+
+
+def chat_json(use, model, prompt, options, image=None):
+    """ollama.chat in JSON mode, with the answer kept in LLM_CACHE: at temperature 0 the same
+    model, prompt, picture and options give the same answer, so a re-run asks nothing.
+    (reply text, input tokens, output tokens, from cache); an answer that is not JSON is not kept."""
+    key = hashlib.sha256(json.dumps([model, prompt, options]).encode() + (image or b""))
+    path = LLM_CACHE / f"{key.hexdigest()}.json"   # ponytail: model name, not digest; a re-pulled model needs the cache deleted
+    try:
+        c = json.loads(path.read_text(encoding="utf-8"))
+        u = LLM_USAGE.setdefault(use, {"calls": 0, "input": 0, "output": 0})
+        u["cached"] = u.get("cached", 0) + 1                    # no tokens spent
+        return c["content"], c["input"], c["output"], True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    from ollama import chat
+    message = {"role": "user", "content": prompt, **({"images": [image]} if image else {})}
+    r = chat(model=model, format="json", messages=[message], options=options)
+    count_usage(use, r)
+    content = r.message.content or ""
+    tin, tout = getattr(r, "prompt_eval_count", 0) or 0, getattr(r, "eval_count", 0) or 0
+    if "raw" not in parse_json_reply(content):
+        LLM_CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"content": content, "input": tin, "output": tout}), encoding="utf-8")
+    return content, tin, tout, False
 
 
 def parse_json_reply(content):
@@ -61,19 +87,14 @@ def close_cut_json(content):
 
 
 def ask_vision(image, hint, model=VISION_MODEL):
-    from ollama import chat
     small = image.convert("RGB")
     small.thumbnail((VISION_MAX_SIDE_PX, VISION_MAX_SIDE_PX))
     buffer = io.BytesIO()
     small.save(buffer, format="PNG")
-    response = chat(
-        model=model, format="json",
-        messages=[{"role": "user", "content": VISION_PROMPT.replace("<<HINT>>", hint),
-                   "images": [buffer.getvalue()]}],
-        options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
-                 "num_predict": VISION_ANSWER_TOKENS})
-    count_usage("pictures", response)
-    data = parse_json_reply(response.message.content)
+    content, *_ = chat_json("pictures", model, VISION_PROMPT.replace("<<HINT>>", hint),
+                            {"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
+                             "num_predict": VISION_ANSWER_TOKENS}, buffer.getvalue())
+    data = parse_json_reply(content)
     return data if isinstance(data, dict) else {"error": "unexpected reply", "raw": str(data)}
 
 
@@ -82,29 +103,27 @@ def ask_vision(image, hint, model=VISION_MODEL):
 # ======================================================================
 
 def ask_llm_json(prompt, run, model=TEXT_MODEL):
-    from ollama import chat
     try:
-        r = chat(model=model, format="json", messages=[{"role": "user", "content": prompt}],
-                 options={"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
-                          "num_predict": LLM_ANSWER_TOKENS})
+        content, tin, tout, cached = chat_json(
+            "analysis", model, prompt, {"temperature": LLM_TEMPERATURE, "num_ctx": LLM_CONTEXT_TOKENS,
+                                        "num_predict": LLM_ANSWER_TOKENS})
     except Exception as ex:
         run.error(f"LLM call failed ({model}): {ex} - is Ollama running?")
         return {"error": str(ex)}, 0, 0
-    count_usage("analysis", r)
-    tin, tout = getattr(r, "prompt_eval_count", 0) or 0, getattr(
-        r, "eval_count", 0) or 0
+    if cached:
+        run.info("   answer from the LLM cache (no tokens spent)")
     if tin + LLM_ANSWER_TOKENS > LLM_CONTEXT_TOKENS:
         run.warn(
             "prompt larger than planned, its end may be cut - lower CHARS_PER_TOKEN")   # ponytail: estimate, not the tokenizer
-    data = parse_json_reply(r.message.content)
+    data = parse_json_reply(content)
     if not isinstance(data, dict):
         data = {"error": "unexpected reply", "raw": str(data)}
     # only here: a cut table-layout answer must fail (it is cached), not come back with keys missing
-    if "raw" in data and (cut := close_cut_json(r.message.content)) is not None:
+    if "raw" in data and (cut := close_cut_json(content)) is not None:
         data = cut
     if "raw" in data:
         cut = f" (answer cut at the {LLM_ANSWER_TOKENS}-token limit)" if tout >= LLM_ANSWER_TOKENS else ""
         run.warn(f"the text model did not return valid JSON{cut} - reply skipped")
     elif tout >= LLM_ANSWER_TOKENS:
         run.warn(f"the text model's answer was cut at the {LLM_ANSWER_TOKENS}-token limit - its complete part is kept")
-    return data, tin, tout
+    return (data, 0, 0) if cached else (data, tin, tout)
