@@ -206,7 +206,8 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
             continue
 
         counts["ok"] += 1
-        name = f"image_{counts['ok']}.png"
+        # a decorative picture leaves "ok" again but keeps its number: its file is saved already
+        name = f"image_{counts['ok'] + counts['decorative']}.png"
         image.save(paths["images"] / name)
         e["file"] = f"images/{name}"
         seen.append((e["file"], fingerprint))
