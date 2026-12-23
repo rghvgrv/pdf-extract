@@ -5,12 +5,12 @@ import re
 import pymupdf
 from docling_core.types.doc import DocItemLabel, PictureItem, TableItem
 
-from pdf_extract.config import MERGE_MULTIPAGE_TABLES, TABLE_REGION_MARGIN
+from pdf_extract.config import MERGE_MULTIPAGE_TABLES, PAGE_BAND_SHARE, TABLE_REGION_MARGIN
 from pdf_extract.runlog import plural
-from pdf_extract.text import normalize_text
+from pdf_extract.text import normalize_text, tokenize
 from pdf_extract.geometry import item_rect, overlap_share, walk
-from pdf_extract.cleanup import CAPTION_START_RE
-from pdf_extract.tables.lines import _components, collect_segments, page_fills
+from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
+from pdf_extract.tables.lines import CONTINUED_RE, _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
@@ -28,6 +28,34 @@ def texts_in(doc, page_no, rect):
                 and rect.contains(pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
             out.append(it)
     return out
+
+
+def text_between(doc, pdf, prev, nxt):
+    """The body text below prev (the last table on its page) and above nxt (the first on the
+    next page). Not counted: captions, footnotes, prev's own notes, "Continued" lines, and
+    what is printed on both pages (a repeated title or letterhead, a line in the foot of
+    every page whose amounts differ)."""
+    def body(t, above):
+        """[(text, item)] of the page, and of its part above / below the table."""
+        page = pdf[t["page"] - 1].rect
+        box = t["grid"].get("bbox") or t.get("box")
+        foot = page.y1 - PAGE_BAND_SHARE * page.height
+        part = page if box is None else pymupdf.Rect(page.x0, page.y0, page.x1, box[1]) if above else \
+            pymupdf.Rect(page.x0, box[3], page.x1, page.y1)
+
+        def items(rect):
+            return [(AMOUNT_RE.sub("#", text) if item_rect(it, doc)[1].y0 >= foot else text, it)
+                    for it in texts_in(doc, t["page"], rect) for text in [normalize_text(getattr(it, "text", ""))]]
+        return items(page), items(part) if box is not None else []
+    (on_prev, below), (on_next, above) = body(prev, False), body(nxt, True)
+    both = {text for text, _ in on_prev} & {text for text, _ in on_next}
+    notes = " ".join(tokenize(" ".join(prev.get("footnotes", []))))
+    return [it.text for text, it in below + above
+            if re.search(r"[^\W_]", text) and text not in both
+            and it.label not in (DocItemLabel.CAPTION, DocItemLabel.FOOTNOTE)
+            and not re.match(r"(?:table|tab\.)\s*\d+", text)            # a caption: continues_on compares it
+            and not CONTINUED_RE.match(text) and not re.search(r"\(cont(?:inued|'d|d|\.)\)?\W*$", text)
+            and not (it.label != DocItemLabel.SECTION_HEADER and " ".join(tokenize(text)) in notes)]
 
 
 def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, scanned=()):
@@ -140,7 +168,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                  "method": "Docling's own reading", "grid": {}, "confidence": "low",
                  "flags": ["no grid could be built from the PDF's words and lines - Docling's reading kept"],
                  "llm": {"status": "not needed"}, "source": "docling", "note": "", "continues": False, "colX": [],
-                 "spans": None, "gridHeaderRows": None}
+                 "spans": None, "gridHeaderRows": None, "box": rect}
         if t is None:
             continue
         try:
@@ -285,9 +313,11 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         return again
 
     tables = []
-    for piece in pieces:
+    for last, piece in zip([None] + pieces, pieces):        # last: the last part joined to prev, or prev
         prev = tables[-1] if tables else None
-        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1:
+        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1 \
+                and ((piece["followsId"] is not None and piece["followsId"] == prev["itemId"])
+                     or not text_between(doc, pdf, last, piece)):
             joins = continues_on(prev, piece)
             if joins and merge_tables(prev, piece):
                 continue
