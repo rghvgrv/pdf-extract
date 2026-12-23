@@ -1,8 +1,9 @@
 """Accuracy check: text kept per page, table confidence, key facts in the text."""
 import re
+from collections import Counter
 
 from pdf_extract.config import PAGE_CHECK_RETENTION, SCAN_LOW_CONFIDENCE
-from pdf_extract.text import fix_spacing, normalize_text, page_range, recall_counts, strip_markdown
+from pdf_extract.text import fix_spacing, normalize_text, page_range, strip_markdown, tokenize
 from pdf_extract.watermarks import region_text
 
 
@@ -10,8 +11,29 @@ from pdf_extract.watermarks import region_text
 # ACCURACY CHECK
 # ======================================================================
 
-def alnum(text):
-    return re.sub(r"[\W_]+", "", (text or "").lower())
+def in_text(value, text):
+    """Is the value in the text (both normalized)? Spacing, punctuation, currency and thousands
+    separators may differ, but it must not be a part of a longer number or word: "123" is not in
+    "2026-01-23" or "$5,123"."""
+    chars = re.findall(r"([\W_]*)([^\W_])", value)
+    if not chars:
+        return value in text
+    pattern = last = ""
+    for sep, c in chars:
+        if last.isdigit() and c.isdigit() and not sep:      # 1234567 = 1,234,567 = 12,34,567
+            pattern += r"(?:[\W_](?=\d{3}|\d\d,\d))?"
+        elif last.isdigit() and c.isdigit() and sep == ".":  # 12.5 is not 125
+            pattern += r"[^\w\s]"
+        elif last:
+            pattern += r"[\W_]*"
+        pattern += re.escape(c)
+        last = c
+    first = chars[0][1]
+    before = r"(?<!\d)(?<!\d[.,])" if first.isdigit() else r"(?<![a-z])" if first.isascii() else ""
+    after = r"(?![a-z])" if last.isascii() else ""          # other scripts may write without spaces
+    if last.isdigit():                                      # 35 = 35.00, 12.5 = 12.50
+        after = (r"0*" if re.search(r"\d\.\d+[\W_]*$", value) else r"(?:\.0+)?") + r"(?!\d|[.,]\d)"
+    return re.search(before + pattern + after, text) is not None
 
 
 def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
@@ -22,15 +44,18 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
     table: match with the PDF. Per key fact: is the value in the text?"""
     scans = {s["page"]: s for s in scan_report}
     pages, kept_all, total_all, to_check = [], 0, 0, []
+    spare = Counter()       # words of the page before in document.md that are not its own
     for page in pdf:
         n = page.number + 1
         truth = region_text(page, None, wm, furniture_rects.get(n, []))
         # same clean-up as the output
         truth = "\n".join(fix_spacing(ln) for ln in truth.splitlines())
-        # a paragraph joined across a page break now sits on the page before
-        target = strip_markdown(pages_md.get(
-            n - 1, "") + "\n" + pages_md.get(n, ""))
-        kept, total = recall_counts(truth, target)
+        # a paragraph joined across a page break now sits on the page before: words left over
+        # there count here, words that page needed itself do not
+        words, own = Counter(tokenize(truth)), Counter(tokenize(strip_markdown(pages_md.get(n, ""))))
+        found = own + spare
+        kept, total = sum((words & found).values()), sum(words.values())
+        spare = (found - words) & own
         scan = scans.get(n)
         source = "text layer" if n not in scanned else \
             ("PaddleOCR (cleaned scan)" if scan and scan.get(
@@ -67,17 +92,11 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
     facts_found = None
     if analysis.get("keyFacts"):
         plain = normalize_text(strip_markdown(markdown))
-        plain_alnum = alnum(plain)
-        def has(v):   # "-$3,226.40" matches "(3,226.40)": sign and currency are the model's formatting
-            return any(re.search(rf"(?<![\w.]){re.escape(x)}(?![\w.])", plain)
-                       for x in {v, v.lstrip("-−+$€£¥ ")} if x)
         for f in analysis["keyFacts"]:
             value = normalize_text(f["value"])
             parts = [p.strip() for p in re.split(r"[,;]\s+", value) if p.strip()]   # "4,812.07" stays whole
-            f["foundInText"] = value in plain or \
-                (len(alnum(f["value"])) >= 3 and alnum(
-                    f["value"]) in plain_alnum) or \
-                (len(parts) > 1 and all(has(p) for p in parts))  # a list of a table column's values
+            f["foundInText"] = in_text(value, plain) or \
+                (len(parts) > 1 and all(in_text(p, plain) for p in parts))  # a list of a table column's values
         missing = [f for f in analysis["keyFacts"] if not f["foundInText"]]
         facts_found = round(
             (1 - len(missing) / len(analysis["keyFacts"])) * 100, 2)
@@ -86,4 +105,5 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
                              "why": "not found in the text (reworded by the model, or made up)"})
 
     return {"textRetention": round(kept_all / total_all * 100, 2) if total_all else None,
+            "pageCheckRetention": PAGE_CHECK_RETENTION,
             "pages": pages, "keyFactsFoundInText": facts_found, "toCheck": to_check}

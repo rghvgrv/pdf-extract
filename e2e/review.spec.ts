@@ -127,6 +127,21 @@ test("Quality numbers on screen match document.json exactly", async ({ page }) =
   await expect(page.getByTestId("current-page")).toContainText(`Page ${q.pages.length} /`);
 });
 
+test("Pages are highlighted below the threshold stored with the run", async ({ page }) => {
+  const [first, second, ...rest] = doc.quality.pages;
+  let stored: number | undefined;
+  await page.route(`**/api/jobs/${job}/document`, (route) => route.fulfill({ json: { ...doc, quality: { ...doc.quality,
+    pageCheckRetention: stored, pages: [{ ...first, retention: 92 }, { ...second, retention: 80 }, ...rest] } } }));
+  const low = page.locator(".bar-col.low");
+  await page.goto(`/jobs/${job}/quality`);                 // an older run without the field: 90
+  await expect(page.getByText("Pages under 90 %")).toBeVisible();
+  await expect(low).toHaveCount(1);
+  stored = 95;
+  await page.reload();
+  await expect(page.getByText("Pages under 95 %")).toBeVisible();
+  await expect(low).toHaveCount(2);
+});
+
 test("The downloaded report is one self-contained file that opens offline", async ({ page, browser }) => {
   await page.goto(`/jobs/${job}/quality`);
   const [download] = await Promise.all([page.waitForEvent("download"),

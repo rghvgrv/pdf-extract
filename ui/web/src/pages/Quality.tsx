@@ -6,12 +6,12 @@ import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
 import { Doc, tableBoxes } from "./Results";
 
 interface PageQ { page: number; source: string; words: number; retention: number | null; ocrConfidence?: number | null }
-interface Quality { textRetention: number | null; pages: PageQ[]; keyFactsFoundInText?: number | null;
-  toCheck: { what: string; why: string }[] }
+interface Quality { textRetention: number | null; pageCheckRetention?: number; pages: PageQ[];
+  keyFactsFoundInText?: number | null; toCheck: { what: string; why: string }[] }
 interface QDoc extends Doc { quality: Quality; keyFacts?: { field: string; value: string; foundInText?: boolean }[];
   file: { fileName: string; pageCount: number } }
 
-const CHECK_PCT = 95;   // the pipeline's PAGE_CHECK_RETENTION
+const checkPct = (q: Quality) => q.pageCheckRetention ?? 90;   // runs before the field was stored used 90
 const pct = (v: number | null | undefined) => (v == null ? "-" : `${v} %`);
 
 // "table 12 (page 4)", "chart 1 (page 2)", "page 3": the page and the table, if any
@@ -85,12 +85,12 @@ export default function QualityPage() {
           </div>
 
           <h2>Text kept per page</h2>
-          <p className="muted small">Share of the page's own words found in the output. Pages under {CHECK_PCT} % are
+          <p className="muted small">Share of the page's own words found in the output. Pages under {checkPct(q)} % are
             highlighted. Click a bar to open the page.</p>
           <div className="bars" role="list">
             {[...q.pages].sort((a, b) => a.page - b.page).map((p) => (
               <button key={p.page} type="button" role="listitem" data-testid={`bar-${p.page}`}
-                className={`bar-col${p.retention != null && p.retention < CHECK_PCT ? " low" : ""}`}
+                className={`bar-col${p.retention != null && p.retention < checkPct(q) ? " low" : ""}`}
                 aria-label={`Page ${p.page}: ${pct(p.retention)}`} title={`Page ${p.page}: ${pct(p.retention)} · ${p.source}`}
                 onClick={() => go(p.page)}>
                 <span className="bar-fill" style={{ height: `${p.retention ?? 0}%` }} />
@@ -150,7 +150,7 @@ function report(doc: QDoc) {
   const { q, conf, rated, low, scans, facts } = summary(doc);
   const rows = (cells: unknown[][]) => cells.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
   const pages = [...q.pages].sort((a, b) => a.page - b.page).map((p) => [p.page, esc(p.source), p.words,
-    `<div class="bar${p.retention != null && p.retention < CHECK_PCT ? " low" : ""}"><span style="width:${p.retention ?? 0}%"></span></div> ${esc(pct(p.retention))}`]);
+    `<div class="bar${p.retention != null && p.retention < checkPct(q) ? " low" : ""}"><span style="width:${p.retention ?? 0}%"></span></div> ${esc(pct(p.retention))}`]);
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Quality: ${esc(doc.file.fileName)}</title>
 <style>

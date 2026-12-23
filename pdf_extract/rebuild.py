@@ -200,11 +200,12 @@ def _grey(page):
 
 def _near(ink, r=2):
     """Ink grown by r pixels: small shifts between two renderings are not differences."""
+    ink = np.pad(ink, r)            # an empty border: np.roll would carry ink over to the opposite edge
     out = ink.copy()
     for dy in range(-r, r + 1):
         for dx in range(-r, r + 1):
             out |= np.roll(np.roll(ink, dy, 0), dx, 1)
-    return out
+    return out[r:-r, r:-r]
 
 
 def ink_diff(pa, pb, path):
@@ -223,15 +224,15 @@ def ink_diff(pa, pb, path):
     return round(100 * (union - int(only_a.sum()) - int(only_b.sum())) / union, 1) if union else 100.0
 
 
-def compare(src, out_dir):
+def compare(src, out_dir, wm=None):
     """rebuild.json and rebuild/page_N.png in out_dir: per page, the word score (words of the
     original found in place on the rebuilt page; watermark words left out), moved, missing and
-    extra words, and the ink match."""
+    extra words, and the ink match. wm: the watermarks of src when already detected."""
     out_dir = Path(out_dir)
     (out_dir / "rebuild").mkdir(exist_ok=True)
     pages = []
     with pymupdf.open(src) as pa, pymupdf.open(out_dir / "rebuilt.pdf") as pb:
-        wm = detect_watermarks(pa)            # the extraction leaves watermarks out on purpose
+        wm = wm or detect_watermarks(pa)      # the extraction leaves watermarks out on purpose
         for n in range(1, len(pa) + 1):
             a, b = _words(pa[n - 1], [r for r, _ in wm.chars.get(n, [])]), _words(pb[n - 1])
             in_place, moved, missing, extra = word_diff(a, b)
@@ -249,9 +250,9 @@ def compare(src, out_dir):
     return report
 
 
-def rebuild_and_compare(src, out_dir):
+def rebuild_and_compare(src, out_dir, wm=None):
     rebuild_pdf(src, out_dir)
-    return compare(src, out_dir)
+    return compare(src, out_dir, wm)
 
 
 if __name__ == "__main__":                      # rebuild an earlier run: rebuild.py <pdf> <run output folder>

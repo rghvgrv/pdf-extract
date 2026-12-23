@@ -371,7 +371,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
     }
     save_json(paths["out"] / "document.json", result)
     try:                                            # rebuilt.pdf and rebuild.json: the PDF made again from the data
-        rebuilt = rebuild_and_compare(src, paths["out"])
+        # cleaned scans are other pages than src's (straightened, OCR text): src is searched on its own then
+        rebuilt = rebuild_and_compare(src, paths["out"], wm if work_path == src else None)
         log(f"   rebuilt       {rebuilt['score']}% of the words in place (rebuild.json)")
     except Exception as ex:
         log(f"   rebuilt       failed: {type(ex).__name__}: {ex}")
