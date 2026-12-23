@@ -286,6 +286,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         with run.step("7/7 ACCURACY CHECK") as notes:
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
                                       analysis, markdown, set(scanned), settings)
+            quality["toCheck"] += [{"what": f"'{text}' (page {n})", "why": "faint text that could be a watermark, kept"}
+                                   for n, text in wm.doubtful]
             save_json(paths["out"] / "analysis.json", analysis)
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"
