@@ -95,7 +95,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             run.warn(f"Docling status is {status} - some pages may be missing")
         doc = conversion.document
         notes.append(f"{plural(len(doc.pages), 'page')}"
-                     + (f", {len(scan_report)} scanned pages cleaned" if scan_report else ""))
+                     + (f", {sum('failed' not in s for s in scan_report)} scanned pages cleaned" if scan_report else ""))
 
     with pymupdf.open(work_path) as pdf:
         # ---------------- 2. CLEAN TEXT ----------------
@@ -286,6 +286,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         with run.step("7/7 ACCURACY CHECK") as notes:
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
                                       analysis, markdown, set(scanned), settings)
+            quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
+                                   for s in scan_report for why in s.get("toCheck", [])]
             quality["toCheck"] += [{"what": f"'{text}' (page {n})", "why": "faint text that could be a watermark, kept"}
                                    for n, text in wm.doubtful]
             save_json(paths["out"] / "analysis.json", analysis)

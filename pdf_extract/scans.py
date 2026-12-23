@@ -1,8 +1,10 @@
 """Scanned pages: clean the image, OCR it into an invisible text layer."""
 import pymupdf
 
-from pdf_extract.config import (SCAN_DENOISE, SCAN_DPI, SCAN_JPEG_QUALITY, SCAN_LOW_CONFIDENCE, SCAN_MAX_SKEW,
-    SCAN_MIN_LINE_CONFIDENCE, SCAN_ROTATION_RETRY, SCAN_SKEW_WORK_WIDTH, SCAN_UNEVEN_BACKGROUND)
+from pdf_extract.config import (SCAN_BANNER_SHARE, SCAN_DENOISE, SCAN_DPI, SCAN_DROPPED_SHARE,
+    SCAN_JPEG_QUALITY, SCAN_LOW_CONFIDENCE, SCAN_MAX_SKEW, SCAN_MIN_LINE_CONFIDENCE, SCAN_ROTATION_RETRY,
+    SCAN_SKEW_WORK_WIDTH, SCAN_UNEVEN_BACKGROUND)
+from pdf_extract.runlog import plural
 from pdf_extract.text import fix_chars
 
 
@@ -100,9 +102,12 @@ def clean_scan(gray):
     paper = cv2.medianBlur(cv2.dilate(small, np.ones((7, 7), np.uint8)), 21)
     spread = float(np.percentile(paper, 95) - np.percentile(paper, 5))
     if spread > SCAN_UNEVEN_BACKGROUND:          # shadows, yellowing, phone photo
+        # far darker than the page = a dark banner, not a shadow: left as it is, or its light text is eaten
+        top = np.percentile(paper, 95)
+        paper[paper < SCAN_BANNER_SHARE * top] = top
         paper = cv2.resize(
             paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
-        gray = cv2.normalize(255 - cv2.absdiff(gray, paper),
+        gray = cv2.normalize(255 - cv2.subtract(paper, gray),
                              None, 0, 255, cv2.NORM_MINMAX)
         done["backgroundFlattened"] = True
     if SCAN_DENOISE:
@@ -179,6 +184,89 @@ def best_rotation(ocr, gray):
     return best if best and scores[best] > 1.2 * scores[0] else 0
 
 
+def clean_page(page, out, ocr, font, run):
+    """One scanned page cleaned and added to `out` with its OCR text layer. Returns its report entry."""
+    import cv2
+    import numpy as np
+    n = page.number + 1
+    gray, dpi = scan_image(page)
+    # very high-res scan: shrink first (speed)
+    if dpi > SCAN_DPI * 1.5:
+        gray = cv2.resize(gray, None, fx=SCAN_DPI / dpi,
+                          fy=SCAN_DPI / dpi, interpolation=cv2.INTER_AREA)
+    image, done = clean_scan(gray)
+    if dpi < SCAN_DPI * 0.9:                 # low-res scan: enlarge after cleaning
+        image = cv2.resize(image, None, fx=SCAN_DPI / dpi,
+                           fy=SCAN_DPI / dpi, interpolation=cv2.INTER_CUBIC)
+    entry = {"page": n, "scanDpi": round(dpi), "ocrDpi": max(SCAN_DPI, round(min(dpi, SCAN_DPI * 1.5))),
+             **done, "rotatedQuarterTurns": 0}
+    lines = []
+    if ocr is not None:
+        try:
+            lines = ocr_lines(ocr, image)
+            conf = mean_confidence(lines)
+            if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3:
+                turns = best_rotation(ocr, image)
+                if turns:                        # sideways / upside-down scan
+                    image, done2 = clean_scan(
+                        np.ascontiguousarray(np.rot90(image, turns)))
+                    entry.update(rotatedQuarterTurns=turns,
+                                 skewCorrectedDegrees=done2["skewCorrectedDegrees"])
+                    lines = ocr_lines(ocr, image)
+        except Exception as ex:
+            run.error(f"page {n}: OCR failed: {ex}")
+            lines = []
+    sideways = entry["rotatedQuarterTurns"] % 2 == 1
+    w, h = (page.rect.height, page.rect.width) if sideways else (
+        page.rect.width, page.rect.height)
+    new = out.new_page(width=w, height=h)
+    new.insert_image(new.rect, stream=cv2.imencode(
+        ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
+    if lines:
+        new.insert_font(fontname="F0", fontbuffer=font.buffer)
+        sx, sy = w / image.shape[1], h / image.shape[0]
+        kept, dropped, unread = 0, [], 0
+        for text, score, (x0, y0, x1, y1) in lines:
+            r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
+            vertical = r.height > 1.5 * r.width and len(text) > 2
+            if vertical and score < SCAN_LOW_CONFIDENCE:
+                # PaddleOCR reads text running bottom to top upside down: once more, turned the other way
+                crop = image[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1]
+                again = ocr_lines(ocr, np.ascontiguousarray(np.rot90(crop, -1)))
+                if (mean_confidence(again) or 0) > score:
+                    text, score = " ".join(t for t, _, _ in again), mean_confidence(again)
+                if score < SCAN_LOW_CONFIDENCE:
+                    unread += 1                 # likely misread: left to Docling's OCR
+                    continue
+            if score < SCAN_MIN_LINE_CONFIDENCE:
+                dropped.append(text)
+                continue
+            # vertical text is laid in turned, bottom to top (the box does not tell which way it runs)
+            thick, long = (r.width, r.height) if vertical else (r.height, r.width)
+            size = max(1.0, thick * 0.8)
+            width = font.text_length(text, fontsize=size)
+            if width <= 0:
+                continue
+            origin = pymupdf.Point(r.x1 if vertical else r.x0, r.y1) - \
+                (pymupdf.Point(thick * 0.2, 0) if vertical else pymupdf.Point(0, thick * 0.2))
+            stretch = pymupdf.Matrix(1, long / width) if vertical else pymupdf.Matrix(long / width, 1)
+            new.insert_text(origin, text, fontsize=size, fontname="F0", render_mode=3,
+                            rotate=90 if vertical else 0, morph=(origin, stretch))
+            kept += 1
+        low = sum(1 for _, s, _ in lines if s < SCAN_LOW_CONFIDENCE)
+        entry.update(ocrLines=len(lines), ocrLinesKept=kept, lowConfidenceLines=low, droppedLines=len(dropped),
+                     ocrConfidence=mean_confidence(lines))
+        share = sum(map(len, dropped)) / sum(len(t) for t, _, _ in lines)
+        if share >= SCAN_DROPPED_SHARE:
+            entry["toCheck"] = [f"{plural(len(dropped), 'unreadable OCR line')} left out "
+                                f"({share:.0%} of the text read)"]
+        if unread:
+            entry.setdefault("toCheck", []).append(f"{plural(unread, 'line')} of vertical text not read reliably")
+    else:
+        entry.update(ocrLines=0, ocrConfidence=None)
+    return entry
+
+
 def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
     """A copy of the PDF in which every scanned page is cleaned and carries an
     invisible PaddleOCR text layer (like OCRmyPDF). Docling reads that layer
@@ -186,8 +274,7 @@ def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
     if not scanned or not settings.clean_scans:
         return pdf_path, []
     try:
-        import cv2
-        import numpy as np
+        import cv2  # noqa: F401
     except ImportError:
         run.warn("OpenCV not installed - scanned pages are not cleaned "
                  "(pip install opencv-python-headless)")
@@ -203,62 +290,15 @@ def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
                 continue
             run.info(
                 f"page {n}: cleaning the scan{' + OCR' if ocr else ''} ...")
-            gray, dpi = scan_image(page)
-            # very high-res scan: shrink first (speed)
-            if dpi > SCAN_DPI * 1.5:
-                gray = cv2.resize(gray, None, fx=SCAN_DPI / dpi,
-                                  fy=SCAN_DPI / dpi, interpolation=cv2.INTER_AREA)
-            image, done = clean_scan(gray)
-            if dpi < SCAN_DPI * 0.9:                 # low-res scan: enlarge after cleaning
-                image = cv2.resize(image, None, fx=SCAN_DPI / dpi,
-                                   fy=SCAN_DPI / dpi, interpolation=cv2.INTER_CUBIC)
-            entry = {"page": n, "scanDpi": round(dpi), "ocrDpi": max(SCAN_DPI, round(min(dpi, SCAN_DPI * 1.5))),
-                     **done, "rotatedQuarterTurns": 0}
-            lines = []
-            if ocr is not None:
-                try:
-                    lines = ocr_lines(ocr, image)
-                    conf = mean_confidence(lines)
-                    if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3:
-                        turns = best_rotation(ocr, image)
-                        if turns:                        # sideways / upside-down scan
-                            image, done2 = clean_scan(
-                                np.ascontiguousarray(np.rot90(image, turns)))
-                            entry.update(rotatedQuarterTurns=turns,
-                                         skewCorrectedDegrees=done2["skewCorrectedDegrees"])
-                            lines = ocr_lines(ocr, image)
-                except Exception as ex:
-                    run.error(f"page {n}: OCR failed: {ex}")
-                    lines = []
-            sideways = entry["rotatedQuarterTurns"] % 2 == 1
-            w, h = (page.rect.height, page.rect.width) if sideways else (
-                page.rect.width, page.rect.height)
-            new = out.new_page(width=w, height=h)
-            new.insert_image(new.rect, stream=cv2.imencode(
-                ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
-            if lines:
-                new.insert_font(fontname="F0", fontbuffer=font.buffer)
-                sx, sy = w / image.shape[1], h / image.shape[0]
-                kept = 0
-                for text, score, (x0, y0, x1, y1) in lines:
-                    if score < SCAN_MIN_LINE_CONFIDENCE:
-                        continue
-                    r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
-                    if r.height > 1.5 * r.width and len(text) > 2:
-                        continue        # vertical text: left to Docling's OCR
-                    size = max(1.0, r.height * 0.8)
-                    width = font.text_length(text, fontsize=size)
-                    if width <= 0:
-                        continue
-                    origin = pymupdf.Point(r.x0, r.y1 - r.height * 0.2)
-                    new.insert_text(origin, text, fontsize=size, fontname="F0", render_mode=3,
-                                    morph=(origin, pymupdf.Matrix(r.width / width, 1)))
-                    kept += 1
-                low = sum(1 for _, s, _ in lines if s < SCAN_LOW_CONFIDENCE)
-                entry.update(ocrLines=len(lines), ocrLinesKept=kept, lowConfidenceLines=low,
-                             ocrConfidence=mean_confidence(lines))
-            else:
-                entry.update(ocrLines=0, ocrConfidence=None)
+            try:
+                entry = clean_page(page, out, ocr, font, run)
+            except Exception as ex:             # one bad page must not cost the whole PDF
+                while len(out) > page.number:
+                    out.delete_page(-1)
+                out.insert_pdf(src, from_page=page.number, to_page=page.number)
+                run.warn(f"page {n}: scan clean-up failed, the original page is used: {ex}")
+                entry = {"page": n, "failed": str(ex), "ocrLines": 0, "ocrConfidence": None,
+                         "toCheck": ["scan clean-up failed, the original page is used"]}
             report.append(entry)
             run.progress(len(report), len(scanned), "pages")
         out.subset_fonts()
