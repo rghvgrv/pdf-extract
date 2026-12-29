@@ -56,7 +56,7 @@ Dependencies only point down this list's layers: `config` / `prompts` / `text` a
 | Item | Value |
 |---|---|
 | Process model | one process, PDFs one after another; models loaded once per batch |
-| Network | none at run time (Docling and PaddleOCR download their models on first use; Ollama is `localhost`) |
+| Network | none at run time (Docling and PaddleOCR download their models on first use; Ollama is `localhost`). The web UI listens on `127.0.0.1`, checks `Host` and refuses changes from other websites |
 | Input | PDF files or folders as arguments; with none, `INPUT_PDF` in `config.py` (one PDF), or `Doc/` when it is `None` |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
 | Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |

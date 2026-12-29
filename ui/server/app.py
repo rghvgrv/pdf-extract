@@ -18,6 +18,8 @@ import pymupdf
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.datastructures import Headers
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from pdf_extract import config as pconfig
 from pdf_extract.config import TEXT_LAYER_MIN_CHARS
@@ -31,6 +33,12 @@ from ui.server.worker import TEST_HOOKS
 # Windows can map .js / .mjs to text/plain from the registry; module scripts need a JS type
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
+
+# files of a run the browser may show; every other one (an .html or .svg attached to a PDF could run
+# its script as this app) is only downloaded
+SHOWN = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".pdf": "application/pdf",
+         ".json": "application/json", ".csv": "text/csv", ".md": "text/plain", ".txt": "text/plain",
+         ".jsonl": "text/plain"}
 
 PASSWORD_MESSAGE = "the PDF is password protected - remove the password and run again"
 
@@ -56,6 +64,24 @@ def safe_name(name):
     return name if name.lower().endswith(".pdf") else name + ".pdf"
 
 
+class SameOrigin:
+    """Other websites open in the same browser can send requests to 127.0.0.1 too: 403 for those that
+    change something. Browsers name the sender; a request without these headers (curl, a script) is
+    not from a page."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            h = Headers(scope=scope)
+            if h.get("origin") not in (None, f"{scope['scheme']}://{h.get('host')}") \
+                    or h.get("sec-fetch-site") not in (None, "same-origin", "none"):
+                await JSONResponse({"detail": "requests from other websites are refused"}, 403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(data_dir=None, output_root=None):
     data_dir = Path(data_dir or config.DATA_DIR)
     output_root = Path(output_root or pconfig.OUTPUT_ROOT)
@@ -75,6 +101,9 @@ def create_app(data_dir=None, output_root=None):
     app = FastAPI(title="PDF Extract", lifespan=lifespan,
                   telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False,
                              "auto_configure": False})
+    app.add_middleware(SameOrigin)
+    # a foreign name made to point at 127.0.0.1 (DNS rebinding) would count as the same origin
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[config.HOST, "localhost"])
     app.state.manager, app.state.store = manager, store
 
     def job_or_404(job_id):
@@ -276,7 +305,9 @@ def create_app(data_dir=None, output_root=None):
         target = (base / path).resolve()
         if not target.is_relative_to(base) or not target.is_file():
             raise HTTPException(404, "no such file")
-        return FileResponse(target)
+        shown = SHOWN.get(target.suffix.lower())
+        return FileResponse(target, media_type=shown or "application/octet-stream",
+                            filename=None if shown else target.name, headers={"X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/jobs/{job_id}/export.zip")
     def export(job_id: str):
