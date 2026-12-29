@@ -114,6 +114,8 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Donut, 3D, gradient bars not covered; they fall back to vision |
 | **Everything optional fails soft** | OCR, Ollama, classifier can be missing or broken; text, tables and vector charts must still come out | Warnings instead of hard failures; read the `toCheck` list |
 | **Self-check every run** | Silent loss is the worst failure in RAG | A few seconds per document |
+| **When in doubt, keep the text and list it** | A grey PAID badge looks like a watermark, a repeated total like a running footer; text removed by mistake is lost silently, text kept is seen in `toCheck` | A small grey watermark printed once on the page stays in the text |
+| **Tables merge over a page only with nothing between them** | Two invoices with the same header became one table | A sentence that really interrupts one table splits it (unless Docling linked the parts) |
 | **PaddleOCR with oneDNN off** (`PADDLE_ONEDNN = False`) | PaddlePaddle 3.x's new executor fails with oneDNN on CPU (`ConvertPirAttribute2RuntimeAttribute not support`) | Slower OCR on CPU; turn on with a Paddle build where it works |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 

@@ -48,6 +48,8 @@ flowchart TD
     P2 -- no, digital page --> P5
     P2 -- yes, scanned page --> P3{--scan-ocr}
     P3 -- paddle, default --> P4[Render 300 dpi -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> PaddleOCR<br/>-> invisible text layer -> scans_cleaned.pdf]
+    P4 -. clean-up fails .-> P4c[Original page kept,<br/>listed in quality.toCheck]
+    P4c --> P5
     P3 -- docling --> P4b[Docling page OCR]
     P4 --> P5
     P4b --> P5[Docling: layout model, reading order,<br/>TableFormer boxes, picture classifier]
@@ -58,8 +60,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed]
-    C1 --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body]
+    C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed;<br/>a lone grey PAID is kept, to check]
+    C1 --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
     C2 --> C3[Paragraphs split across<br/>columns or pages joined]
     C3 --> C4[Characters: ligatures, soft hyphens,<br/>letter-spacing, line-break compounds]
 ```
@@ -89,8 +91,8 @@ flowchart TD
     T9b --> T10[Assemble columns + rows;<br/>caption, notes, footnotes]
     T3 -. no grid of 2x2 .-> TD[Fall back to Docling's own<br/>TableFormer cells]
     TD --> T10
-    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text]
-    T11 --> T12[Merge tables continuing<br/>on the next page]
+    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text;<br/>words outside the table stay as text]
+    T11 --> T12[Merge tables continuing on the next page,<br/>unless there is text between them]
     T12 --> T13[CSV + JSON per table,<br/>RAG chunks <= 2000 chars, header repeated]
 ```
 
