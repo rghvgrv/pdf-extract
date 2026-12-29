@@ -79,7 +79,7 @@ All tunable values (models, thresholds, chunk size...) are in `pdf_extract/confi
 
 ## Web UI
 
-A local web app on top of the same pipeline: upload PDFs, follow each run live, and read the results next to the PDF. It listens on `127.0.0.1` only. The built frontend (`ui/web/dist`) is committed, so running it needs no Node.
+A local web app on top of the same pipeline: upload PDFs, follow each run live, and read the results next to the PDF. It listens on `127.0.0.1` only, answers only to the names `127.0.0.1` and `localhost`, and refuses changes requested by other websites open in the same browser. The built frontend (`ui/web/dist`) is committed, so running it needs no Node.
 
 ### Start it
 
@@ -134,7 +134,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 | `tables/` | `table_N.csv` + `table_N.json` |
 | `charts/` | `chart_N.csv` + `chart_N.json` |
 | `images/` | `image_N.png` |
-| `attachments/` | files embedded in the PDF |
+| `attachments/` | files embedded in the PDF (the web UI only downloads those that could run a script, such as `.html` and `.svg`) |
 | `scans_cleaned.pdf` | only for scanned PDFs: cleaned pages with a searchable text layer |
 | `rebuilt.pdf` | the document drawn again from the extracted data only |
 | `rebuild.json`, `rebuild/` | the page-by-page comparison of `rebuilt.pdf` with the original: scores, missing / moved / extra words, and `page_N.png` difference pictures |

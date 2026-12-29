@@ -79,7 +79,10 @@ def pdf_facts(pdf, pdf_path, attachments_dir, run):
         try:
             info = pdf.embfile_info(name)
             attachments_dir.mkdir(parents=True, exist_ok=True)
-            target = attachments_dir / safe_name(info.get("filename") or name)
+            target = first = attachments_dir / safe_name(info.get("filename") or name)
+            k = 2
+            while target.exists():              # another attachment of that name: both are kept
+                target, k = first.with_name(f"{first.stem}_{k}{first.suffix}"), k + 1
             target.write_bytes(pdf.embfile_get(name))
             facts["attachments"].append({"name": name, "file": f"attachments/{target.name}",
                                          "sizeBytes": info.get("size"),

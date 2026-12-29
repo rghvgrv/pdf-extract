@@ -22,7 +22,7 @@ def make_client(tmp_path, fake_memory):
     opened = []
 
     def make():
-        client = TestClient(create_app(tmp_path / "ui_data", tmp_path / "output"))
+        client = TestClient(create_app(tmp_path / "ui_data", tmp_path / "output"), base_url="http://127.0.0.1")
         client.__enter__()
         opened.append(client)
         return client
