@@ -63,7 +63,7 @@ flowchart LR
     C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed;<br/>a lone grey PAID is kept, to check]
     C1 --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
     C2 --> C3[Paragraphs split across<br/>columns or pages joined]
-    C3 --> C4[Characters: ligatures, soft hyphens,<br/>letter-spacing, line-break compounds]
+    C3 --> C4[Characters: ligatures, hyphens,<br/>letter-spacing, line-break compounds]
 ```
 
 ## 3. Tables

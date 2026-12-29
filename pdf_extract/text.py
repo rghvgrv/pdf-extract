@@ -18,7 +18,7 @@ from pdf_extract.config import CHARS_PER_TOKEN
 # Characters that break search and comparison: ligatures, invisible
 # characters, odd spaces, Word's private-use bullets.
 CHAR_FIXES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
-              "\ufb05": "st", "\ufb06": "st", "\u00ad": "", "\u200b": "", "\u200c": "",
+              "\ufb05": "st", "\ufb06": "st", "\u00ad": "-", "\u200b": "", "\u200c": "",
               "\u200d": "", "\u2060": "", "\ufeff": "", "\u00a0": " ", "\u2007": " ",
               "\u2009": " ", "\u202f": " ", "\u3000": " ", "\uf0b7": "•", "\uf0a7": "▪",
               "\uf0d8": "➢", "\uf076": "❖", "\uf0fc": "✓",
@@ -30,7 +30,14 @@ CHAR_FIX_RE = re.compile("|".join(map(re.escape, CHAR_FIXES)))
 LETTER_SPACED_RE = re.compile(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?!\S)")
 
 
+# a word cut at a line end and joined with a space: "docu\u00ad ment"
+SOFT_BREAK_RE = re.compile(r"(?<=[^\W\d_])\u00ad[ \u00a0]+(?=[^\W\d_])")
+
+
 def fix_chars(text):
+    """Odd characters replaced. A soft hyphen in a PDF is a printed one (some fonts give every
+    hyphen that code: "M\u00ad112", "\u00ad500.00"), so it stays as "-", except where it cut a word."""
+    text = SOFT_BREAK_RE.sub("", text) if text else text
     return CHAR_FIX_RE.sub(lambda m: CHAR_FIXES[m.group(0)], text) if text else text
 
 

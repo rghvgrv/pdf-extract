@@ -9,6 +9,7 @@ import numpy as np
 import pymupdf
 
 from pdf_extract.geometry import item_rect, walk
+from pdf_extract.text import fix_chars
 from pdf_extract.watermarks import detect_watermarks
 
 LINE_PT = 10           # a word in place: on the same line as in the original (this far up or down)...
@@ -165,7 +166,7 @@ def _words(page, skip=()):
     """(word, x, y) of the page's words; words on watermark letters (skip: their boxes) left out."""
     out = []
     for x0, y0, x1, y1, w, *_ in page.get_text("words"):
-        w = re.sub(r"^\W+|\W+$", "", w).lower()
+        w = re.sub(r"^\W+|\W+$", "", fix_chars(w)).lower()
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         if w and not any(r.x0 - 1 <= cx <= r.x1 + 1 and r.y0 - 1 <= cy <= r.y1 + 1 for r in skip):
             out.append((w, (x0 + x1) / 2, (y0 + y1) / 2))
