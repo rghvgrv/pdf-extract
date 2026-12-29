@@ -281,7 +281,14 @@ def create_app(data_dir=None, output_root=None):
 
     @app.get("/api/jobs/{job_id}/pdf")
     def pdf(job_id: str):
-        job_or_404(job_id)
+        job = job_or_404(job_id)
+        # pages the run has turned upright: that copy, or the boxes lie beside what they show
+        out = Path(job["output_dir"]) if job["output_dir"] else None
+        if out and (out / "document.json").is_file():
+            scans = json.loads((out / "document.json").read_text(encoding="utf-8")).get("scans") or []
+            name = "scans_cleaned.pdf" if any(s.get("rotatedQuarterTurns") for s in scans) else "upright.pdf"
+            if (out / name).is_file():
+                return FileResponse(out / name, media_type="application/pdf")
         path = next((manager.dirs["uploads"] / job_id).glob("*.pdf"), None)
         if path is None:
             raise HTTPException(404, "the uploaded file is gone")

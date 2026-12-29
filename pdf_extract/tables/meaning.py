@@ -225,7 +225,10 @@ def decide_meaning(grid, fills, hsegs=()):
     style_rows = 0
     for k in range(3):
         r = title + k
-        if r >= nr - 1 or not styled_apart(r) or not headerish(r):
+        # short codes ("C1", "P2") are names too, over columns of numbers
+        codes = r < nr - 1 and len(rows[r]) >= 2 and all(cell_type(c.text) == "text" for c in rows[r]) and all(
+            cell_type(c.text) in ("number", "date", "empty") for q in range(r + 1, nr) for c in rows[q])
+        if r >= nr - 1 or not styled_apart(r) or not (headerish(r) or codes):
             break
         cs = rows[r]
         # header rows have cells in several columns; one cell is a group label
@@ -347,7 +350,8 @@ def decide_meaning(grid, fills, hsegs=()):
     if grid.rows_from == "text lines" and grid.joined_lines:
         evidence.append(f"{plural(grid.joined_lines, 'wrapped line')} joined to their row")
     return {"titleRows": title, "headerRows": header, "layout": layout, "continuations": [],
-            "groups": groups, "evidence": evidence, "uncertain": uncertain}  # groups: {row: level}
+            "groups": groups, "evidence": evidence, "uncertain": uncertain,
+            "headerDrawn": how in ("spans", "the rule under it")}  # groups: {row: level}
 
 
 def grid_rows_text(grid, limit):
@@ -434,6 +438,9 @@ def check_meaning(reply, grid, rules):
                 layout, corrected = "grid", f"layout 'key-value' overruled: {problem}"
                 if not header:      # its 0 meant "a field list has no header": the rules' header stands
                     title, header = rules["titleRows"], rules["headerRows"]
+        if rules.get("headerDrawn") and title + header < rules["titleRows"] + rules["headerRows"]:
+            title, header = rules["titleRows"], rules["headerRows"]
+            corrected = corrected or "fewer header rows overruled: the PDF draws the header's end"
         cont = []
         for v in reply.get("continuationRows") or []:
             m = re.search(r"\d+", str(v))

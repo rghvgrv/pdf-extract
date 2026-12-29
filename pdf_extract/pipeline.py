@@ -5,12 +5,13 @@ import time
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import pymupdf
 from docling_core.types.doc import PictureItem, TableItem, TextItem
 
-from pdf_extract.config import NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL
+from pdf_extract.config import CHART_KINDS, NOT_CONTENT_LABELS, OTHER_SCRIPTS, RECOVER_BELOW_RECALL, TEXT_LAYER_MIN_CHARS
 from pdf_extract.runlog import Run, SEP, log, plural
 from pdf_extract.text import make_unique, page_range, save_json, strip_markdown, word_recall
 from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdown, pdf_facts
@@ -58,6 +59,26 @@ def save_table(folder, prefix, number, columns, rows, extra):
                "rowCount": len(rows), "data": [dict(zip(columns, r)) for r in rows]})
 
 
+def sideways(page):
+    """The clockwise turn (0, 90, 180, 270) that sets the page's text upright: 0 unless nearly all
+    of it runs one other way."""
+    chars = Counter()
+    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block.get("lines", []):
+            chars[tuple(round(v) for v in line["dir"])] += sum(len(s["text"].strip()) for s in line["spans"])
+    (way, n), = chars.most_common(1) or [((1, 0), 0)]
+    if n < TEXT_LAYER_MIN_CHARS or n < 0.9 * sum(chars.values()):
+        return 0
+    return {(0, -1): 90, (-1, 0): 180, (0, 1): 270}.get(way, 0)
+
+
+def repaired_copy(pdf_path, out_path):
+    """A damaged PDF drawn anew: every page with what can still be read of it."""
+    with pymupdf.open(pdf_path) as pdf:
+        Path(out_path).write_bytes(pdf.convert_to_pdf())
+    return out_path
+
+
 def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, should_stop=None):
     """One PDF. on_event / should_stop: see Run; a cancel raises runlog.Cancelled to the caller."""
     run = Run(f"{label}{pdf_path.name}", on_event, should_stop)
@@ -76,20 +97,38 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             turned = [page for page in original if page.rotation]
             for page in turned:
                 page.remove_rotation()
+            # a page set sideways without /Rotate (a wide table on an upright sheet)
+            for page in original:
+                turn = sideways(page)
+                if turn:
+                    page.set_rotation(turn)
+                    page.remove_rotation()
+                    turned += [page] if page not in turned else []
             src = pdf_path
             if turned:
                 src = paths["out"] / "upright.pdf"
                 original.save(src)
                 run.info(f"{plural(len(turned), 'rotated page')} turned upright")
+            damaged = original.is_repaired       # cut off, or its index is broken
+            empty = [p.number + 1 for p in original if damaged and not p.get_text().strip() and not p.get_images()]
             facts = pdf_facts(original, pdf_path, paths["attachments"], run)
         scanned = facts["scannedPages"]
         work_path, scan_report = prepare_scans(src, scanned, paths["out"] / "scans_cleaned.pdf",
                                                models, settings, run)
         do_ocr = settings.docling_ocr == "on" or (
-            settings.docling_ocr == "auto" and bool(scanned))
+            settings.docling_ocr == "auto" and bool(scanned)
+            # Docling's OCR does not know these scripts: it would replace our text with nonsense
+            and not (settings.language in OTHER_SCRIPTS and scan_report and all(s.get("ocrLines") for s in scan_report)))
         run.info(f"Docling OCR {'on' if do_ocr else 'off'}"
                  + (f" ({plural(len(scanned), 'scanned page')})" if scanned else " (every page has text)"))
-        conversion = models.convert(work_path, do_ocr, run)
+        try:
+            conversion = models.convert(work_path, do_ocr, run)
+        except Exception as ex:
+            if not damaged or work_path != pdf_path:
+                raise
+            run.warn(f"Docling cannot read the damaged file ({ex}) - the pages that could be saved are used")
+            src = work_path = repaired_copy(pdf_path, paths["out"] / "repaired.pdf")
+            conversion = models.convert(work_path, do_ocr, run)
         status = getattr(conversion.status, "name", str(conversion.status))
         if status != "SUCCESS":
             run.warn(f"Docling status is {status} - some pages may be missing")
@@ -290,6 +329,12 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                                       analysis, markdown, set(scanned), settings, picture_md)
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
+            quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it"}
+                                   for e in entries if e["status"] == "ok" and not e["chart"]
+                                   and e["kind"] in CHART_KINDS | {"chart"}]
+            if damaged:
+                quality["toCheck"].append({"what": "damaged file", "why": "it had to be repaired to be read" + (
+                    f"; nothing readable on {'page' if len(empty) == 1 else 'pages'} {', '.join(map(str, empty))}" if empty else "")})
             if scanned:
                 quality["toCheck"].append({"what": f"scanned {'page' if len(scanned) == 1 else 'pages'} {page_range(scanned)}",
                                            "why": "text and tables read by OCR: raised digits lose their place "

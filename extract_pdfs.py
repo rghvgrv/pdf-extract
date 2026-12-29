@@ -75,6 +75,7 @@ Code layout:
     pdf_extract/models.py     Docling and the OCR engine, loaded once
     pdf_extract/llm.py        Ollama calls and their token usage
     pdf_extract/scans.py      scanned pages: clean-up and OCR text layer
+    pdf_extract/paddle_ocr.py PaddleOCR in a process of its own
     pdf_extract/figures.py    which pictures are figures: their words are labels, not tables
     pdf_extract/watermarks.py text watermarks
     pdf_extract/cleanup.py    headers / footers, split paragraphs, hyphens, captions

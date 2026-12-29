@@ -1,9 +1,12 @@
 """Docling and PaddleOCR, loaded once on first use and shared by every PDF."""
+from importlib.util import find_spec
+
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
-from pdf_extract.config import IMAGE_SCALE, OTHER_SCRIPTS, PADDLE_ONEDNN, PICTURE_CLASSIFICATION
+from pdf_extract.config import IMAGE_SCALE, OTHER_SCRIPTS, PICTURE_CLASSIFICATION
+from pdf_extract.paddle_ocr import PaddleProcess
 from pdf_extract.runlog import log
 
 
@@ -56,8 +59,8 @@ class Models:
         return result
 
     def ocr(self, run):
-        """The OCR engine for the language: RapidOCR, else PaddleOCR (3.x, or 2.x as a
-        fallback), or None if neither is installed."""
+        """The OCR engine for the language: RapidOCR, else PaddleOCR (3.x or 2.x),
+        or None if neither is installed."""
         if self._ocr is None and self.ocr_unavailable is None and self.settings.language not in OTHER_SCRIPTS:
             try:
                 from rapidocr import EngineType, RapidOCR
@@ -68,22 +71,10 @@ class Models:
             except Exception as ex:
                 run.warn(f"RapidOCR not available ({ex}) - PaddleOCR is used, which is much slower")
         if self._ocr is None and self.ocr_unavailable is None:
-            try:
-                from paddleocr import PaddleOCR
-            except ImportError as ex:
-                self.ocr_unavailable = str(ex)
+            if find_spec("paddleocr") and find_spec("paddle"):
+                self._ocr = PaddleProcess(OTHER_SCRIPTS.get(self.settings.language, self.settings.language))
             else:
-                lang = self.settings.language
-                try:   # 3.x; our own clean-up straightens pages, so no unwarping
-                    self._ocr = PaddleOCR(lang=lang, use_doc_orientation_classify=False,
-                                          use_doc_unwarping=False, use_textline_orientation=True,
-                                          enable_mkldnn=PADDLE_ONEDNN)
-                except Exception:
-                    try:
-                        self._ocr = PaddleOCR(
-                            lang=lang, use_angle_cls=True)   # 2.x
-                    except Exception as ex:
-                        self.ocr_unavailable = str(ex)
+                self.ocr_unavailable = "not installed"
             if self.ocr_unavailable:
                 run.warn(f"PaddleOCR not available ({self.ocr_unavailable}) - "
                          "pip install paddleocr paddlepaddle")

@@ -268,7 +268,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         for b, x in beside:
             x.update(source="pdf", note="a section of the same form" if form else
                      "a separate table beside the one before, in the same Docling box",
-                     page=page_no, pageEnd=page_no, top=b.y0 + 0.01, caption=t["caption"], mergedParts=1,
+                     page=page_no, pageEnd=page_no, top=max(b.y0, t["top"]) + 0.01, caption=t["caption"], mergedParts=1,
                      itemId=None, followsId=None)
             pieces.append(x)
 
@@ -280,6 +280,10 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             rb = ruled_box(comp)
             if rb.width < 20 or rb.height < 10 or rb.get_area() > 0.7 * page_area:
                 continue                       # a rule or a page frame, not a table
+            if len(comp[1]) == 2 and any(len(v) == 2 and abs(o.x0 - rb.x0) <= 1 and abs(o.x1 - rb.x1) <= 1
+                                         and 0 < o.y0 - rb.y1 <= 1.5 * o.height
+                                         for h, v in page_info(page_no)["ruled"] for o in [ruled_box((h, v))]):
+                continue                       # the first stripes of a striped table: read whole, below
             if any(overlap_share(rb, c) >= 0.3 for c in covered.get(page_no, []) + figures.get(page_no, [])):
                 continue
             try:

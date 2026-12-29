@@ -44,15 +44,18 @@ flowchart TD
 flowchart TD
     P0[Open with PyMuPDF] --> P1{Encrypted?}
     P1 -- yes --> PX[Stop: error for this PDF]
-    P1 -- no --> P2{Page has fewer than<br/>50 characters of text,<br/>and is not blank or a short text page?}
+    P1 -- no --> P1a[Turned and sideways pages set upright;<br/>a page whose font has no letter map counts as a scan]
+    P1a --> P2{Page has fewer than<br/>50 characters of text,<br/>and is not blank or a short text page?}
     P2 -- no, digital page --> P5
     P2 -- yes, scanned page --> P3{--scan-ocr}
-    P3 -- paddle, default --> P4[Render 300 dpi -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> RapidOCR<br/>(PaddleOCR for other scripts)<br/>-> invisible text layer -> scans_cleaned.pdf]
+    P3 -- paddle, default --> P4[Render 300 dpi -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> RapidOCR<br/>(PaddleOCR for other scripts, in its own process)<br/>-> invisible text layer -> scans_cleaned.pdf]
     P4 -. clean-up fails .-> P4c[Original page kept,<br/>listed in quality.toCheck]
     P4c --> P5
     P3 -- docling --> P4b[Docling page OCR]
     P4 --> P5
     P4b --> P5[Docling: layout model, reading order,<br/>TableFormer boxes, picture classifier]
+    P5 -. refuses a damaged file .-> P5a[File drawn anew from what can be read,<br/>listed in quality.toCheck]
+    P5a --> P5
     P5 --> P6[PDF facts: metadata, outline, links,<br/>form fields, comments, attachments]
 ```
 

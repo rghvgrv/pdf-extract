@@ -1,17 +1,24 @@
 """Layouts the three test PDFs do not have: tables with few rules, figures beside text, scans turned
 round. Each page is made here; no model is loaded."""
+import math
+import unicodedata
+
 import numpy as np
 import pymupdf
 import pytest
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
 
-from pdf_extract.charts import vector_charts
+from pdf_extract import paddle_ocr
+from pdf_extract.charts import chart_table, vector_charts
 from pdf_extract.cleanup import column_order, formulas_as_text
-from pdf_extract.facts import needs_ocr
+from pdf_extract.config import OTHER_SCRIPTS
+from pdf_extract.facts import needs_ocr, no_letter_map
+from pdf_extract.pipeline import repaired_copy, sideways
 from pdf_extract.rebuild import _fit
-from pdf_extract.scans import best_rotation, ocr_lines
+from pdf_extract.scans import best_rotation, clean_page, lay_text, ocr_lines
 from pdf_extract.tables.grid import build_grid
 from pdf_extract.tables.lines import collect_segments
+from pdf_extract.tables.meaning import check_meaning, decide_meaning
 from pdf_extract.tables.recover import text_tables
 from pdf_extract.tables.words import table_words
 
@@ -214,3 +221,163 @@ def test_rebuild_text_past_the_page_edge():
     _fit(p, pymupdf.Rect(700, 100, 760, 112), "outside", 9)
     _fit(p, pymupdf.Rect(60, 100, 160, 112), "inside", 9)
     assert "inside" in p.get_text()
+
+
+def pdf_table(p, x, y, rows, widths, lines=True):
+    for r, row in enumerate(rows):
+        for k, c in enumerate(row):
+            p.insert_text((x + sum(widths[:k]) + 3, y + 18 * r + 12), c, fontsize=9, fontname="hebo" if r == 0 else "helv")
+    if lines:
+        for r in range(len(rows) + 1):
+            p.draw_line((x, y + 18 * r), (x + sum(widths), y + 18 * r))
+        for k in range(len(widths) + 1):
+            p.draw_line((x + sum(widths[:k]), y), (x + sum(widths[:k]), y + 18 * len(rows)))
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_a_page_set_sideways_is_turned_upright(turn):
+    flat = pymupdf.open()
+    p = flat.new_page(width=842, height=595)
+    for k in range(6):
+        put(p, 60, 60 + 14 * k, f"line {k} of a page printed sideways")
+    turned = pymupdf.open()
+    q = turned.new_page(width=842 if turn == 180 else 595, height=595 if turn == 180 else 842)
+    q.show_pdf_page(q.rect, flat, 0, rotate=turn)
+    q.set_rotation(sideways(q))
+    q.remove_rotation()
+    assert sideways(q) == 0 and sideways(p) == 0
+    assert {ln["dir"] for b in q.get_text("dict")["blocks"] for ln in b["lines"]} == {(1, 0)}
+
+
+def test_short_codes_as_column_names():
+    p = page()
+    rows = [["C1", "C2", "C3"], ["101", "102", "103"], ["201", "202", "203"], ["301", "302", "303"]]
+    pdf_table(p, 60, 90, rows, (40, 40, 40))
+    box = pymupdf.Rect(58, 88, 182, 164)
+    g = build_grid(box, table_words(p, box), collect_segments(p))
+    assert decide_meaning(g, [])["headerRows"] == 1
+
+
+def test_three_columns_of_text():
+    T = DocItemLabel.TEXT
+    doc = docling([(T, f"c{c}p{k} " + "text " * 40, (40 + 180 * c, 50 + 100 * k, 200 + 180 * c, 140 + 100 * k))
+                   for k in range(4) for c in range(3)])
+    column_order(doc)
+    assert [r.resolve(doc).text[:4] for r in doc.body.children] == [f"c{c}p{k}" for c in range(3) for k in range(4)]
+
+
+def test_pie_outlines_in_any_direction():
+    p, shares = page(), {"Rent": 40, "Food": 30, "Travel": 20, "Other": 10}
+    angle = -90.0
+    for k, (name, v) in enumerate(shares.items()):
+        colour = [(.1, .5, .7), (.8, .2, .2), (.2, .6, .2), (1, .5, 0)][k]
+        a = math.radians(angle)
+        p.draw_sector((260, 220), (260 + 90 * math.cos(a), 220 + 90 * math.sin(a)), -3.6 * v, color=(1, 1, 1), fill=colour)
+        angle += 3.6 * v
+        p.draw_rect((400, 150 + 16 * k, 410, 160 + 16 * k), color=None, fill=colour)
+        put(p, 415, 159 + 16 * k, name)
+    (c,) = vector_charts(p, (150, 110, 480, 330))
+    assert c["chartType"] == "pie" and {r[0]: round(float(r[1])) for r in c["rows"]} == shares
+
+
+def test_bars_below_zero():
+    p = page()
+    p.draw_line((100, 100), (100, 200))
+    for v in (-20, -10, 0, 10, 20, 30):
+        p.draw_line((96, 160 - 2 * v), (100, 160 - 2 * v))
+        put(p, 92, 162 - 2 * v, str(v), 6, right=True)
+    p.draw_line((100, 200), (260, 200))
+    for k, v in enumerate((12, -8, 21, -15)):
+        y = sorted((160, 160 - 2 * v))
+        p.draw_rect((110 + 36 * k, y[0], 134 + 36 * k, y[1]), color=None, fill=(.1, .4, .7))
+        put(p, 116 + 36 * k, 210, ("Jan", "Feb", "Mar", "Apr")[k], 6)
+    (c,) = vector_charts(p, (70, 90, 270, 215))
+    assert [(r[0], round(float(r[1]))) for r in c["rows"]] == [("Jan", 12), ("Feb", -8), ("Mar", 21), ("Apr", -15)]
+
+
+def test_dots_of_a_legend_in_the_plot_are_no_points():
+    p = page()
+    line_chart(p, 100, [], [], False)
+    for k, (name, colour, values) in enumerate((("Alpha", (1, 0, 0), (5, 12, 9, 20)), ("Beta", (0, 0, 1), (20, 14, 15, 3)))):
+        for i, v in enumerate(values):
+            p.draw_circle((100 + 30 * i, 190 - 3 * v), 2, color=None, fill=colour)
+        p.draw_circle((145, 105 + 8 * k), 2, color=None, fill=colour)
+        put(p, 151, 107 + 8 * k, name, 6)
+    (c,) = vector_charts(p, (70, 90, 230, 205))
+    assert c["columns"][1:] == ["Alpha", "Beta"] and [round(float(r[1])) for r in c["rows"]] == [5, 12, 9, 20]
+
+
+def test_scripts_the_layer_font_does_not_have():
+    p = page()
+    font = pymupdf.Font("cjk")
+    text = {"th": "คณะกรรมการ", "ko": "위원회는 연간", "ar": "راجعت اللجنة"}
+    for k, t in enumerate(text.values()):
+        lay_text(p, font, t, pymupdf.Rect(50, 50 + 30 * k, 250, 64 + 30 * k), False)
+    got = unicodedata.normalize("NFKC", p.get_text())
+    assert text["th"] in got and text["ko"] in got and all(w in got for w in text["ar"].split())
+
+
+def test_every_language_code_has_a_paddle_model():
+    ocr = pytest.importorskip("paddleocr").PaddleOCR
+    assert [k for k, v in OTHER_SCRIPTS.items() if not ocr._get_ocr_model_names(None, v, None)[1]] == []
+
+
+def test_a_cut_off_file_keeps_its_readable_pages(tmp_path):
+    doc = pymupdf.open()
+    for n in range(3):
+        p = doc.new_page()
+        for k in range(20):
+            put(p, 60, 60 + 14 * k, f"page {n + 1} line {k} {'x' * 40}")
+    data = doc.tobytes(deflate=False)
+    (tmp_path / "cut.pdf").write_bytes(data[:data.rindex(b"endobj", 0, int(len(data) * .8)) + 7])
+    with pymupdf.open(tmp_path / "cut.pdf") as cut, pymupdf.open(repaired_copy(tmp_path / "cut.pdf", tmp_path / "r.pdf")) as out:
+        assert [len(p.get_text()) for p in out] == [len(p.get_text()) for p in cut] and "page 1 line 0" in out[0].get_text()
+
+
+def test_paddle_ending_early_is_an_error_not_the_end(monkeypatch):
+    start = paddle_ocr.subprocess.Popen
+    monkeypatch.setattr(paddle_ocr.subprocess, "Popen",
+                        lambda cmd, **kw: start([cmd[0], "-c", "import sys; sys.stdin.buffer.read(1); sys.exit(3)"], **kw))
+    ocr = paddle_ocr.PaddleProcess("ru")
+    for _ in range(2):                          # the next page starts it again
+        with pytest.raises(RuntimeError, match="exit code 3"):
+            ocr_lines(ocr, np.zeros((4, 4), np.uint8))
+
+
+def test_a_font_without_letter_map_is_read_by_ocr():
+    assert no_letter_map("6WDWHPHQW\x03ZLWKRXW\x03D\x03OHWWHU\x03PDS\x03LQ\x03LWV\x03IRQW\x03\x14\x15\x16\x17")
+    assert not no_letter_map("A normal page, one odd bullet \uf0b7 and a formula x\x01 = 3. " * 5)
+    assert not no_letter_map("") and not no_letter_map("комитет 委員会 اللجنة ")
+
+
+def test_the_same_values_for_every_series_are_made_up():
+    def chart(*series):
+        return {"categories": ["1", "2", "3"], "series": [{"name": str(k), "values": v} for k, v in enumerate(series)]}
+    assert chart_table(chart([1, 2, 3], [1, 2, 3])) is None
+    assert chart_table(chart([1, 2, 3], [1, 2, 4])) and chart_table(chart([1, 2, 3]))
+
+
+def test_a_scan_in_letters_the_ocr_does_not_know_is_flagged():
+    image = np.full((200, 800), 255, np.uint8)
+    image[40:60, 50:700] = 0
+    png = pymupdf.Pixmap(pymupdf.csGRAY, 800, 200, image.tobytes(), False).tobytes("png")
+    for text, flagged in (("  .   .  ,", True), ("The committee reviewed the annual figures of", False), (None, True)):
+        src, out = pymupdf.open(), pymupdf.open()
+        src.new_page(width=400, height=100).insert_image((0, 0, 400, 100), stream=png)
+        ocr = lambda img, **kw: None
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr("pdf_extract.scans.ocr_lines", lambda o, i: [(text, .97, (50, 40, 700, 60))] * 3 if text else [])
+            m.setattr("pdf_extract.scans.best_rotation", lambda o, i: 0)
+            entry = clean_page(src[0], out, ocr, pymupdf.Font("cjk"), None)
+        assert any("--lang" in w for w in entry.get("toCheck", [])) == flagged, text
+
+
+def test_a_model_cannot_cut_a_header_the_pdf_draws():
+    p = pymupdf.open("Doc/embedded-images-tables.pdf")[0]
+    box = pymupdf.Rect(42, 275, 420, 366)
+    segs = collect_segments(p)
+    g = build_grid(box, table_words(p, box), segs)
+    rules = decide_meaning(g, [], segs["h"])
+    assert rules["headerRows"] == 2 and rules["headerDrawn"], rules
+    answer, why = check_meaning({"titleRows": 0, "headerRows": 1, "layout": "grid", "continuationRows": []}, g, rules)
+    assert not why and answer["headerRows"] == 2 and "overruled" in answer["corrected"]

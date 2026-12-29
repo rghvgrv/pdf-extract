@@ -39,6 +39,8 @@ def chart_table(chart):
             v = value(values[i]) if i < len(values) else None
             row.append("" if v is None else str(v))
         rows.append(row)
+    if len(series) > 1 and count > 2 and len({tuple(r[k] for r in rows) for k in range(1, len(columns))}) == 1:
+        return None             # the same values for every series: made up, not read
     return columns, rows
 
 
@@ -131,28 +133,30 @@ def _pie_chart(drawings, words):
                 pts += [(it[1].x, it[1].y), (it[2].x, it[2].y)]
             elif it[0] == "c":
                 pts += [bez(*it[1:5], k / 32) for k in range(33)]
-        slices.append((_colour(fill), pts))
+        # (each piece's own area seen from the centre is summed below: an outline's pieces can be
+        # listed in any direction)
+        slices.append((_colour(fill), pts, [[(it[1].x, it[1].y), (it[2].x, it[2].y)] if it[0] == "l" else
+                                            [bez(*it[1:5], k / 32) for k in range(33)]
+                                            for it in d["items"] if it[0] in ("l", "c")]))
     if len(slices) < 2:
         return None
-    centre, n = Counter(q for _, pts in slices for q in {(round(x), round(y)) for x, y in pts}).most_common(1)[0]
-    slices = [(c, pts) for c, pts in slices if centre in {(round(x), round(y)) for x, y in pts}]
+    centre, n = Counter(q for _, pts, _ in slices for q in {(round(x), round(y)) for x, y in pts}).most_common(1)[0]
+    slices = [s_ for s_ in slices if centre in {(round(x), round(y)) for x, y in s_[1]}]
     if n < 2 or len(slices) < 2:
         return None
-    cx, cy = (sum(x for _, pts in slices for x, y in pts if (round(x), round(y)) == centre) /
-              sum(1 for _, pts in slices for x, y in pts if (round(x), round(y)) == centre),
-              sum(y for _, pts in slices for x, y in pts if (round(x), round(y)) == centre) /
-              sum(1 for _, pts in slices for x, y in pts if (round(x), round(y)) == centre))
-    radius = max(math.hypot(x - cx, y - cy) for _, pts in slices for x, y in pts)
+    mid = [(x, y) for _, pts, _ in slices for x, y in pts if (round(x), round(y)) == centre]
+    cx, cy = sum(x for x, _ in mid) / len(mid), sum(y for _, y in mid) / len(mid)
+    radius = max(math.hypot(x - cx, y - cy) for _, pts, _ in slices for x, y in pts)
     if radius < 15:
         return None                              # round markers, not a pie
-    areas = [abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2
-             for _, pts in slices]
+    areas = [abs(sum((x0 - cx) * (y1 - cy) - (x1 - cx) * (y0 - cy) for piece in pieces
+                     for (x0, y0), (x1, y1) in zip(piece, piece[1:]))) / 2 for _, _, pieces in slices]
     if not 0.9 <= sum(areas) / (math.pi * radius ** 2) <= 1.1:
         return None                              # not a whole circle cut into slices
     labels = _chart_phrases([(r, t) for r, t in words])
     names_, printed = [], []
     circle = pymupdf.Rect(cx - radius, cy - radius, cx + radius, cy + radius)
-    for (col, pts), share in zip(slices, areas):
+    for (col, pts, _), share in zip(slices, areas):
         rim = [(x, y) for x, y in pts if math.hypot(x - cx, y - cy) > 0.9 * radius]
         ux, uy = sum(x - cx for x, _ in rim), sum(y - cy for _, y in rim)
         norm = math.hypot(ux, uy) or 1
@@ -245,13 +249,19 @@ def _bar_chart(drawings, words, xl, yl, xs, ys):
     # categories: labels on the first line under the bars (or in the column left of them)
     if vertical:
         cand = [(q, t) for q, t in labels if base - 1 <= q.y0 <= base + 20]
+        if all(any(q == a for a, _ in axis) for q, _ in cand):      # bars below zero: the names stand under the axis' end
+            low = max([r.y1 for _, r in bars] + [(q.y0 + q.y1) / 2 for q, _ in axis])
+            cand = [(q, t) for q, t in labels if low - 1 <= q.y0 <= low + 20]
         first = min((q.y0 for q, _ in cand), default=0)
         cats = sorted([(q, t) for q, t in cand if q.y0 <= first + 2], key=lambda x: x[0].x0)
         centre = lambda q: (q.x0 + q.x1) / 2
         under = [(q, t) for q, t in labels if first + 8 <= q.y0 <= first + 25]
         cat_title = under[0][1] if under else ""
     else:
-        cand = [(q, t) for q, t in labels if base - 60 <= q.x1 <= base + 1 and not CHART_NUMBER_RE.fullmatch(t)]
+        names = [(q, t) for q, t in labels if not CHART_NUMBER_RE.fullmatch(t)]
+        low = min([r.x0 for _, r in bars] + [(q.x0 + q.x1) / 2 for q, _ in axis])
+        cand = [(q, t) for q, t in names if base - 60 <= q.x1 <= base + 1] or \
+               [(q, t) for q, t in names if low - 60 <= q.x1 <= low + 1]
         cats = sorted(cand, key=lambda x: x[0].y0)
         centre = lambda q: (q.y0 + q.y1) / 2
         cat_title = ""
@@ -462,6 +472,17 @@ def vector_chart(page, rect, drawings=None, box=None):
             end = q.x1 + 4
         return " ".join(out)
     samples = [(d, name) for d in drawings for name in [legend_label(d)] if name]
+    # dots of a legend inside the plot: one under the other, in several colours, a word right of each
+    dots = {}
+    for d in drawings:
+        r = d["rect"]
+        name = [t for q, t in sorted(texts, key=lambda w: w[0].x0) if 0 < q.x0 - r.x1 <= 15
+                and abs((q.y0 + q.y1) / 2 - (r.y0 + r.y1) / 2) <= 4] if d.get("fill") and max(r.width, r.height) <= 8 else []
+        if name:
+            dots.setdefault(round((r.x0 + r.x1) / 2), []).append((d, " ".join(name)))
+    for group in dots.values():
+        if len({colour(d.get("fill")) for d, _ in group}) == len(group) >= 2:
+            samples += group
     markers, segments, outside = {}, {}, 0
     for d in drawings:
         if any(d is s_ for s_, _ in samples):
@@ -521,7 +542,7 @@ def vector_chart(page, rect, drawings=None, box=None):
             continue                            # (the corners of a frame: the legend's box)
         # the series' name: legend text just right of a sample of its colour outside
         # the points, else nothing
-        same = {n for d, n in samples if colour(d.get("color")) == col}
+        same = {n for d, n in samples if colour(d.get("color") or d.get("fill")) == col}
         styled = {n for d, n in samples if (colour(d.get("color")), round(d.get("width") or 0, 1), d.get("dashes") or "") == key}
         name = min(styled or same) if len(styled or same) == 1 else ""
         for d in drawings if not name else ():

@@ -38,6 +38,7 @@ flowchart LR
 | `pdf_extract/models.py` | Docling and the OCR engine, loaded once |
 | `pdf_extract/llm.py` | Ollama calls and their token usage |
 | `pdf_extract/figures.py` | which pictures are figures (caption or picture class): their words are labels, not tables or body text |
+| `pdf_extract/paddle_ocr.py` | PaddleOCR in a process of its own: running out of memory there does not end the run |
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer; a page that fails keeps its original |
 | `pdf_extract/watermarks.py` | text watermarks |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |

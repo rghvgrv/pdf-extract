@@ -278,6 +278,13 @@ def column_order(doc):
         g = max(gaps)[1]
         left = [n for n in on if n[2].x1 <= g]
         right = [n for n in on if n[2].x0 >= g]
+        # three and more columns: every gap that leaves prose on both of its sides
+        edges = [0] + sorted(x for _, x in gaps) + [width]
+        columns = [[n for n in on if a <= n[2].x0 and n[2].x1 <= b] for a, b in zip(edges, edges[1:])]
+        if len(gaps) >= 2 and all(sum(n[3] for n in c) >= 200 and max((n[4] for n in c), default=0) >= 80 for c in columns):
+            g, left, right = edges[1], columns[0], [n for c in columns[1:] for n in c]
+        else:
+            columns = None
         if any(sum(n[3] for n in side) < 200 or max(n[4] for n in side) < 80 for side in (left, right) if side) \
                 or not left or not right:
             continue                              # no two columns of prose: not a column layout
@@ -295,13 +302,14 @@ def column_order(doc):
                 and abs(r.x0 - x_left) <= 3 and below and min(below) - r.y1 <= 3 * h \
                 and any(m[2].y1 <= r.y0 for m in right) \
                 and not any(m[2].y0 < r.y1 + h and m[2].y1 > r.y0 - h for m in right)
-        across = sorted((n for n in on if n[2].x0 < g < n[2].x1 or (n in left and heads_band(n))),
+        across = sorted((n for n in on if any(n[2].x0 < x < n[2].x1 for x in (edges[1:-1] if columns else [g]))
+                         or (n in left and heads_band(n))),
                         key=lambda n: n[2].y0)
         left = [n for n in left if n not in across]
         order, top = [], float("-inf")
         for cut in across + [None]:
             bottom = cut[2].y0 if cut else float("inf")
-            for side in (left, right):
+            for side in ([left] + columns[1:] if columns else (left, right)):
                 order += sorted((n for n in side if top <= n[2].y0 < bottom), key=lambda n: n[2].y0)
             if cut:
                 order.append(cut)

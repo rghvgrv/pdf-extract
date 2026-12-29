@@ -1,4 +1,6 @@
 """Scanned pages: clean the image, OCR it into an invisible text layer."""
+import unicodedata
+
 import pymupdf
 
 from pdf_extract.config import (SCAN_BANNER_SHARE, SCAN_DENOISE, SCAN_DPI, SCAN_DROPPED_SHARE,
@@ -135,6 +137,8 @@ def ocr_lines(ocr, image):
     """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR or PaddleOCR (3.x or 2.x).
     image: a file path or a numpy array (greyscale or BGR)."""
     import numpy as np
+    if hasattr(ocr, "read_lines"):                                            # PaddleOCR, in its own process
+        return ocr.read_lines(image)
     if not isinstance(image, str):
         import cv2
         if image.ndim == 2:
@@ -202,6 +206,33 @@ def best_rotation(ocr, gray):
     return best if best and scores[best] > 1.2 * scores[0] else 0
 
 
+OTHER_SCRIPT = ("hardly any text could be read: if it is Russian, Arabic, Korean, Hindi or another script, "
+                "run it again with its language (--lang ru, ar, ko, hi...)")
+
+
+def lay_text(page, font, text, r, vertical):
+    """A line of invisible text over the box r. Is there anything to lay?"""
+    # vertical text is laid in turned, bottom to top (the box does not tell which way it runs)
+    thick, long = (r.width, r.height) if vertical else (r.height, r.width)
+    size = max(1.0, thick * 0.8)
+    width = font.text_length(text, fontsize=size)
+    if width <= 0:
+        return False
+    origin = pymupdf.Point(r.x1 if vertical else r.x0, r.y1) - \
+        (pymupdf.Point(thick * 0.2, 0) if vertical else pymupdf.Point(0, thick * 0.2))
+    stretch = pymupdf.Matrix(1, long / width) if vertical else pymupdf.Matrix(long / width, 1)
+    if vertical or all(font.has_glyph(ord(c)) for c in text if not c.isspace()):
+        page.insert_font(fontname="ocrtext", fontbuffer=font.buffer)
+        page.insert_text(origin, text, fontsize=size, fontname="ocrtext", render_mode=3,
+                         rotate=90 if vertical else 0, morph=(origin, stretch))
+    else:                       # letters the font does not have (Arabic, Hindi, Thai...): a writer takes them from others
+        writer = pymupdf.TextWriter(page.rect)
+        writer.append(origin, text, font=font, fontsize=size,
+                      right_to_left=any(unicodedata.bidirectional(c) in ("R", "AL") for c in text))
+        writer.write_text(page, render_mode=3, morph=(origin, stretch))
+    return True
+
+
 def clean_page(page, out, ocr, font, run):
     """One scanned page cleaned and added to `out` with its OCR text layer. Returns its report entry."""
     import cv2
@@ -242,7 +273,6 @@ def clean_page(page, out, ocr, font, run):
     new.insert_image(new.rect, stream=cv2.imencode(
         ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
     if lines:
-        new.insert_font(fontname="F0", fontbuffer=font.buffer)
         sx, sy = w / image.shape[1], h / image.shape[0]
         kept, dropped, unread = 0, [], 0
         for i, (text, score, (x0, y0, x1, y1)) in enumerate(lines):
@@ -265,18 +295,7 @@ def clean_page(page, out, ocr, font, run):
             if score < SCAN_MIN_LINE_CONFIDENCE:
                 dropped.append(text)
                 continue
-            # vertical text is laid in turned, bottom to top (the box does not tell which way it runs)
-            thick, long = (r.width, r.height) if vertical else (r.height, r.width)
-            size = max(1.0, thick * 0.8)
-            width = font.text_length(text, fontsize=size)
-            if width <= 0:
-                continue
-            origin = pymupdf.Point(r.x1 if vertical else r.x0, r.y1) - \
-                (pymupdf.Point(thick * 0.2, 0) if vertical else pymupdf.Point(0, thick * 0.2))
-            stretch = pymupdf.Matrix(1, long / width) if vertical else pymupdf.Matrix(long / width, 1)
-            new.insert_text(origin, text, fontsize=size, fontname="F0", render_mode=3,
-                            rotate=90 if vertical else 0, morph=(origin, stretch))
-            kept += 1
+            kept += lay_text(new, font, text, r, vertical)
         low = sum(1 for _, s, _ in lines if s < SCAN_LOW_CONFIDENCE)
         entry.update(ocrLines=len(lines), ocrLinesKept=kept, lowConfidenceLines=low, droppedLines=len(dropped),
                      ocrConfidence=mean_confidence(lines))
@@ -284,10 +303,18 @@ def clean_page(page, out, ocr, font, run):
         if share >= SCAN_DROPPED_SHARE:
             entry["toCheck"] = [f"{plural(len(dropped), 'unreadable OCR line')} left out "
                                 f"({share:.0%} of the text read)"]
+        # letters the OCR does not know come out as dots and blanks, with a high score: far fewer
+        # letters than the boxes have room for
+        level = [(t, x1 - x0, y1 - y0) for t, _, (x0, y0, x1, y1) in lines if x1 - x0 > 5 * (y1 - y0)]
+        room = sum(w / h for _, w, h in level)
+        if not hasattr(ocr, "read_lines") and room and sum(c.isalnum() for t, _, _ in level for c in t) < 0.5 * room:
+            entry.setdefault("toCheck", []).append(OTHER_SCRIPT)
         if unread:
             entry.setdefault("toCheck", []).append(f"{plural(unread, 'line')} of vertical text not read reliably")
     else:
         entry.update(ocrLines=0, ocrConfidence=None)
+        if ocr is not None and not hasattr(ocr, "read_lines") and (np.asarray(image) < 128).mean() > 0.001:
+            entry["toCheck"] = [OTHER_SCRIPT]
     return entry
 
 

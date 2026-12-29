@@ -1,5 +1,6 @@
 """PDF facts (metadata, outline, links, form fields, attachments) and contacts."""
 import re
+import unicodedata
 from collections import Counter
 
 import pymupdf
@@ -11,6 +12,14 @@ from pdf_extract.text import file_sha256, fix_chars, safe_name
 # ======================================================================
 # PDF FACTS (PyMuPDF, on the original file)
 # ======================================================================
+
+def no_letter_map(text):
+    """The page's font does not say which letters its shapes are: control and private characters
+    come out ("6WDWHPHQW\\x03" for "Statement ") where the page shows good text."""
+    chars = [c for c in text if c not in "\n\r\t \f\u00ad"]
+    odd = sum(1 for c in chars if c == "\ufffd" or unicodedata.category(c) in ("Cc", "Co", "Cn"))
+    return odd >= 10 and odd >= 0.1 * len(chars)
+
 
 def needs_ocr(page, text):
     """A page with (almost) no text: is there anything on it to read? A blank page has nothing;
@@ -64,7 +73,10 @@ def pdf_facts(pdf, pdf_path, attachments_dir, run):
         n = page.number + 1
         text = page.get_text()
         facts["pageTexts"][n] = text
-        if len(text.strip()) < TEXT_LAYER_MIN_CHARS and needs_ocr(page, text):
+        if no_letter_map(text):
+            run.warn(f"page {n}: its font has no letter map, the page is read by OCR")
+            facts["scannedPages"].append(n)
+        elif len(text.strip()) < TEXT_LAYER_MIN_CHARS and needs_ocr(page, text):
             facts["scannedPages"].append(n)
         for link in page.get_links():
             if link.get("uri"):

@@ -111,7 +111,7 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **Every table value is PDF text** | R1: OCR and models change digits; the text layer is exact | Tables on scanned pages fall back to Docling's TableFormer cells |
 | **Rules first, LLM only for doubts** (`--table-llm auto`) | Rules are fast, repeatable and testable; in the test PDFs 1 of 53 tables needed a second opinion | Rules are tuned on the test PDFs; new layouts may need new rules |
 | **The LLM answers questions, it never writes values** | A table LLM answer is a few integers (header rows, title rows...) checked against the grid; a wrong answer is rejected | Less help from the model on badly broken grids |
-| **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Donut, 3D, gradient bars not covered; they fall back to vision |
+| **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Ring-segment donuts, 3D, gradient bars not covered; they fall back to vision |
 | **Everything optional fails soft** | OCR, Ollama, classifier can be missing or broken; text, tables and vector charts must still come out | Warnings instead of hard failures; read the `toCheck` list |
 | **Self-check every run** | Silent loss is the worst failure in RAG | A few seconds per document |
 | **When in doubt, keep the text and list it** | A grey PAID badge looks like a watermark, a repeated total like a running footer; text removed by mistake is lost silently, text kept is seen in `toCheck` | A small grey watermark printed once on the page stays in the text |
@@ -121,6 +121,13 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **White areas do not join charts** | Two charts drawn side by side on white boxes were read as one, with each other's legend names | Parts of one chart that do not touch are joined only when none of them reads as a chart of its own |
 | **Formulas kept as plain text, and listed** | Docling leaves `formula-not-decoded` in their place; lost text is worse than flat text | Fractions, powers and indices are not marked |
 | **Every scanned page is listed to check** | OCR confidence does not show a lost power: 10²⁰ is read as 1020 with a high score | Each scanned PDF has at least one entry in `toCheck` |
+| **PaddleOCR in its own process, with the small detection model** | With its default detection model one Arabic page took 10.3 GB and ended the whole batch with an access violation; now 3.3 GB, and if it ends anyway only that page goes without our OCR | A second Python process; the small model may miss faint lines the big one finds |
+| **A page whose font has no letter map is read by OCR** | Its text layer is nonsense (`6WDWHPHQW` for `Statement`) and was passed on as good text, tables included | OCR accuracy instead of exact text on those pages; only noticed when control or private characters come out |
+| **Chart values from the vision model are always to check; the same values for every series are refused** | In a live run the model gave six different curves the same four values and did not call them estimates | A real chart with identical series, as a picture, loses its data |
+| **A model cannot shorten a header the PDF draws** | In a live run with `--table-llm always` it answered 1 header row where the rule under the header shows 2; half the column names became a data row | The rules' count stands even where the drawing misleads |
+| **Our OCR text alone for scripts Docling's OCR does not know** | It replaced a rightly read Russian page with nonsense | No second OCR to fill gaps on those pages |
+| **Pages set sideways are turned before anything else** | A wide table printed sideways came out with rows and columns swapped | Only when 90 % of the page's text runs that way |
+| **A damaged file is drawn anew, only when Docling refuses it** | Docling gives up on a cut-off file; most of its pages can still be read. A file Docling does read lost text in a repaired copy | Links and form fields of such a file are lost |
 | **PaddleOCR with oneDNN off** (`PADDLE_ONEDNN = False`) | PaddlePaddle 3.x's new executor fails with oneDNN on CPU (`ConvertPirAttribute2RuntimeAttribute not support`) | Slower OCR on CPU; turn on with a Paddle build where it works |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 
