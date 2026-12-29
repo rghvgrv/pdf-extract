@@ -89,7 +89,8 @@ def test_whole_watermark_goes():
 @pytest.mark.parametrize("badge", ["PAID", "ORIGINAL", "INTERNAL"])
 def test_grey_badge_stays_and_is_listed(badge):
     pdf = make_pdf()
-    pdf[0].insert_text((450, 300), badge, fontsize=12, color=GREY)
+    for y in (300, 400):                                    # twice on the page, listed once
+        pdf[0].insert_text((450, y), badge, fontsize=12, color=GREY)
     wm, left = run(pdf, [(badge, pymupdf.Rect(450, 288, 520, 303))])
     assert left == {badge: badge} and not wm.found
     assert wm.doubtful == [(1, badge)]

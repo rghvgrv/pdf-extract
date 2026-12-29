@@ -11,7 +11,7 @@ from pdf_extract.text import fix_spacing, normalize_text, tokenize
 from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
 from pdf_extract.watermarks import region_text
-from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, _components, collect_segments, page_fills
+from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
@@ -31,11 +31,12 @@ def texts_in(doc, page_no, rect):
     return out
 
 
-def keep_outside(doc, pdf, items, taken, wm):
+def keep_outside(doc, pdf, items, taken, wm, first=None):
     """Before Docling's text items [(item, rect of the table it was read into)] are deleted: an
     item can reach past the table (a paragraph run together with it, or going on in another
     column or page). Its words outside the areas `taken` by tables become text of their own,
-    before or after the item."""
+    before or after the item. first: the item the table goes in front of - text above the table
+    goes before that one."""
     for it, rb in items:
         last = it
         for k in range(len(it.prov)):
@@ -53,7 +54,7 @@ def keep_outside(doc, pdf, items, taken, wm):
                     pdf[n - 1], box, wm, taken if n == it.prov[0].page_no else ()).split()))
                 if not re.search(r"[^\W_]", text):
                     continue
-                new = doc.insert_text(sibling=last if after else it, label=DocItemLabel.TEXT, text=text, after=after,
+                new = doc.insert_text(sibling=last if after else first or it, label=DocItemLabel.TEXT, text=text, after=after,
                                       prov=ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
                                           l=box.x0, t=box.y0, r=box.x1, b=box.y1, coord_origin=CoordOrigin.TOPLEFT)))
                 last = new if after else last
@@ -65,7 +66,8 @@ def text_between(doc, pdf, prev, nxt):
     is printed on both pages (a repeated title or letterhead, a line in the foot of every
     page whose amounts differ), and what a table's page break brings with it in any language:
     a short label with an amount (carried forward, page total) or a few words ("Please turn
-    over") at the foot of the page, a short label with an amount above the table."""
+    over") at the foot of the page, a short label with an amount of the page before above the
+    table. A label with a number of its own ("Invoice 1002", "2. Orders") is text."""
     def body(t, above):
         """[(text, item)] of the page, and of its part above / below the table."""
         page = pdf[t["page"] - 1].rect
@@ -80,25 +82,35 @@ def text_between(doc, pdf, prev, nxt):
         return items(page), items(part) if box is not None else []
     (on_prev, below), (on_next, above) = body(prev, False), body(nxt, True)
     both = {text for text, _ in on_prev} & {text for text, _ in on_next}
-    notes = " ".join(tokenize(" ".join(prev.get("footnotes", []))))
+    notes = [tokenize(n) for n in prev.get("footnotes", [])]
+    notes_text = f" {' '.join(w for n in notes for w in n)} "
+    before = normalize_text(pdf[prev["page"] - 1].get_text())
     caption = normalize_text(prev.get("caption") or "")
+
+    def in_notes(text):
+        words = tokenize(text)      # one note, or a piece long enough not to be there by chance
+        return words in notes or (len(words) >= 4 and f" {' '.join(words)} " in notes_text)
 
     def page_break_line(text, it, is_below):
         page = pdf[(prev if is_below else nxt)["page"] - 1].rect
         if it.label == DocItemLabel.SECTION_HEADER or \
                 (is_below and item_rect(it, doc)[1].y1 < page.y1 - 0.15 * page.height):     # the page goes on empty
             return False
-        label = AMOUNT_RE.sub("#", text)
+        label = re.sub(rf"\b(?:{PAGE_WORDS})\s*\d+", "", AMOUNT_RE.sub("#", text))
         words = re.findall(r"[^\W\d_]+", label)
-        return len(words) <= 4 and (bool(re.search(r"#\W*(?:[^\W\d_]{1,3}\W*)?$", label))
-                                    or (is_below and len(text) <= 40 and not re.search(r"[.!?。]$", text)))
+        if len(words) > 4 or re.search(r"\d", label):
+            return False
+        if re.search(r"#\W*(?:[^\W\d_]{1,3}\W*)?$", label):
+            return is_below or all(re.search(rf"(?<![\d.,]){re.escape(a)}(?!\d)", before)
+                                   for a in AMOUNT_RE.findall(text))
+        return is_below and len(text) <= 40 and not re.search(r"[.!?。]$|\s[^\W\d_]$", text)     # "Part B"
     return [it.text for is_below, part in ((True, below), (False, above)) for text, it in part
             if re.search(r"[^\W_]", text) and text not in both
             and it.label not in (DocItemLabel.CAPTION, DocItemLabel.FOOTNOTE)
             and not re.match(r"(?:table|tab\.)\s*\d+", text)            # a caption: continues_on compares it
             and not CONTINUED_RE.match(text) and not CONTINUATION_RE.search(text)
             and text != caption and not page_break_line(text, it, is_below)
-            and not (it.label != DocItemLabel.SECTION_HEADER and " ".join(tokenize(text)) in notes)]
+            and not (it.label != DocItemLabel.SECTION_HEADER and is_below and in_notes(text))]
 
 
 def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, scanned=()):
@@ -290,7 +302,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         sibling = inside[0] if inside else picture
         if sibling is None:
             return
-        keep_outside(doc, pdf, [(it, rb) for it in inside], [rb] + covered.get(page_no, []), wm)
+        keep_outside(doc, pdf, [(it, rb) for it in inside], [rb] + covered.get(page_no, []), wm, first=sibling)
         marker += 1
         key = f"RECOVEREDTABLE{marker}X"
         doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=key, after=sibling is picture,

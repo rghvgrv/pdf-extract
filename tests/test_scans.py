@@ -117,6 +117,24 @@ def test_vertical_text_read_upside_down(tmp_path):
         assert "efc o" not in text
         assert ("Reference 2024-118" in text) == (score > 0.9)
         assert entry.get("toCheck") == (None if score > 0.9 else ["1 line of vertical text not read reliably"])
+        # counted as used, not as first read
+        assert entry["lowConfidenceLines"] == (0 if score > 0.9 else 1)
+        assert entry["ocrConfidence"] == scans.mean_confidence(GOOD + [(again, score, None)] if score > 0.9 else lines)
+
+
+@pytest.mark.parametrize("box", [(370, 100, 382, 330), (405, 100, 417, 200)])      # the second: outside the page
+def test_a_line_that_cannot_be_read_again_does_not_cost_the_page(tmp_path, box):
+    class Failing(Ocr):
+        def predict(self, image):
+            if image.shape[0] < 100:
+                raise RuntimeError("crop too small")
+            return super().predict(image)
+    lines = GOOD + [("efc o", 0.72, box)]
+    models = Models(lines)
+    models.engine = Failing(lines)
+    pdf, (entry,), _ = prepare(tmp_path, models=models)
+    assert "failed" not in entry and entry["ocrLinesKept"] == 9 and "Line 3" in pdf[0].get_text()
+    assert entry["toCheck"] == ["1 line of vertical text not read reliably"]
 
 
 @pytest.mark.parametrize("dark", [30, 90, 140])

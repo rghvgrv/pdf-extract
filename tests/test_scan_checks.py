@@ -42,5 +42,5 @@ def test_failed_scan_and_grey_badge_are_listed(tmp_path, monkeypatch):
     result = json.loads(out.read_text(encoding="utf-8"))
     checks = [(c["what"], c["why"]) for c in result["quality"]["toCheck"]]
     assert ("page 2", "scan clean-up failed, the original page is used") in checks, checks
-    assert ("'PAID' (page 1)", "faint text that could be a watermark, kept") in checks, checks
+    assert ("page 1", "faint text that could be a watermark, kept: 'PAID'") in checks, checks
     assert not result["watermarks"] and result["file"]["pageCount"] == 2

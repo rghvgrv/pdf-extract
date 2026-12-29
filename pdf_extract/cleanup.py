@@ -114,8 +114,8 @@ def fill_empty_pages(doc, pdf, wm, scanned, run):
 # 1,250.00  1,25,000.00  1.250,00  1 250,00  1'250.00  500.00  500,00
 AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?|\d{1,3}(?:[.'’ \u00a0\u202f]\d{3})+,\d{2}\b|"
                        r"\d{1,3}(?:['’ \u00a0\u202f]\d{3})+\.\d{2}\b|\d+[.,]\d{2}\b")
-VERSION_RE = re.compile(r"(?:\b(?:v|ver|version|rev|revision|form|formular|section|edition|ausgabe|stand)\b\.?|§)"
-                        r"[\s:]*\d+(?:[.,]\d+)+", re.I)      # "Rev. 1.20" is not an amount
+VERSION_RE = re.compile(r"(?:\b(?:v|ver|version|rev|revision|form|formular|section|edition|ausgabe|stand)(?:\b\.?|(?=\d))|§)"
+                        r"[\s:]*\d+(?:[.,]\d+)+", re.I)      # "Rev. 1.20", "v1.20": not an amount
 
 
 def page_like(items):

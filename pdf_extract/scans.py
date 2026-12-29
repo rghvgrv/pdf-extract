@@ -232,15 +232,20 @@ def clean_page(page, out, ocr, font, run):
         new.insert_font(fontname="F0", fontbuffer=font.buffer)
         sx, sy = w / image.shape[1], h / image.shape[0]
         kept, dropped, unread = 0, [], 0
-        for text, score, (x0, y0, x1, y1) in lines:
+        for i, (text, score, (x0, y0, x1, y1)) in enumerate(lines):
             r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
             vertical = r.height > 1.5 * r.width and len(text) > 2
             if vertical and score < SCAN_LOW_CONFIDENCE:
                 # PaddleOCR reads text running bottom to top upside down: once more, turned the other way
-                crop = image[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1]
-                again = ocr_lines(ocr, np.ascontiguousarray(np.rot90(crop, -1)))
+                crop = image[max(0, int(y0)):max(0, int(y1) + 1), max(0, int(x0)):max(0, int(x1) + 1)]
+                try:
+                    again = ocr_lines(ocr, np.ascontiguousarray(np.rot90(crop, -1))) if crop.size else []
+                except Exception as ex:         # one line must not cost the page
+                    run.warn(f"page {n}: a line of vertical text could not be read again: {ex}")
+                    again = []
                 if (mean_confidence(again) or 0) > score:
                     text, score = " ".join(t for t, _, _ in again), mean_confidence(again)
+                    lines[i] = (text, score, (x0, y0, x1, y1))      # the counts below are of what is used
                 if score < SCAN_LOW_CONFIDENCE:
                     unread += 1                 # likely misread: left to Docling's OCR
                     continue

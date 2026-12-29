@@ -13,21 +13,26 @@ from pdf_extract.watermarks import region_text
 
 def in_text(value, text):
     """Is the value in the text (both normalized)? Spacing, punctuation, currency and thousands
-    separators may differ (1,250.00 or 1.250,00), but it must not be a part of a longer number
-    or word: "123" is not in "2026-01-23" or "$5,123"."""
+    separators and zeros at the end may differ (1,250.00, 1.250,00 or 1250), but it must not be a
+    part of a longer number or word ("123" is not in "2026-01-23" or "$5,123"), and a percentage
+    must be one in the text too."""
     # thousands separators go, a decimal comma becomes a point: "1.250,00" -> "1250.00"
     value = re.sub(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+(?=,\d{1,2}(?!\d))|(?<![\d.,])\d{1,3}(?:\.\d{3}){2,}(?![\d.,])",
                    lambda m: m[0].replace(".", ""), value)
     value = re.sub(r"(?<![\d,])(\d+),(\d{1,2}|\d{4,})(?![\d,])", r"\1.\2", value)
-    chars = re.findall(r"([\W_]*)([^\W_])", value)
+    # 12.50 = 12.5, 100.00 = 100; 1.000 stays, it can be a thousand
+    value = re.sub(r"(?<![\d.,])((?:\d+,)*\d+)\.(\d+)(?!\.?\d)", lambda m: m[0] if len(m[2]) == 3 and len(m[1]) <= 3
+                   else f"{m[1]}.{m[2]}".rstrip("0").rstrip("."), value)
+    points = {m.start(1) for m in re.finditer(r"(?<![\d.])\d+(\.)\d+(?!\.?\d)", value)}      # not in 31.12.2026
+    chars = [(m[1], m[2], m.start(1)) for m in re.finditer(r"([\W_]*)([^\W_])", value)]
     if not chars:
         return value in text
     pattern = last = ""
-    for sep, c in chars:
+    for sep, c, at in chars:
         if last.isdigit() and c.isdigit() and not sep:      # 1234567 = 1,234,567 = 12,34,567
             pattern += r"(?:[\W_](?=\d{3}|\d\d,\d))?"
         elif last.isdigit() and c.isdigit() and sep == ".":  # 12.5 is not 125
-            pattern += r"[^\w\s]"
+            pattern += r"[.,]" if at in points else r"[^\w\s]"
         elif last:
             pattern += r"[\W_]*"
         pattern += re.escape(c)
@@ -37,15 +42,18 @@ def in_text(value, text):
     after = r"(?![a-z])" if last.isascii() else ""          # other scripts may write without spaces
     if last.isdigit():                                      # 35 = 35.00, 12.5 = 12.50
         after = (r"0*" if re.search(r"\d\.\d+[\W_]*$", value) else "") + r"(?:[.,]00?)?(?!\d|[.,]\d)"
+        if re.search(r"%\s*$", value):
+            after += r"\s*(?:%|per ?cent\b|pct\b|prozent\b)"
     return re.search(before + pattern + after, text) is not None
 
 
 def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
-                    analysis, markdown, scanned, settings):
+                    analysis, markdown, scanned, settings, picture_md=None):
     """Per page: share of the PDF's own words (watermarks, headers and footers
     left out) found in document.md; for scanned pages only the OCR confidence
     (their words come from our own OCR, so there is nothing to compare with). Per
-    table: match with the PDF. Per key fact: is the value in the text?"""
+    table: match with the PDF. Per key fact: is the value in the text?
+    picture_md: {page: the picture blocks in pages_md}, text that is not the PDF's own."""
     scans = {s["page"]: s for s in scan_report}
     pages, kept_all, total_all, to_check = [], 0, 0, []
     spare = Counter()       # words of the page before in document.md that are not its own
@@ -59,7 +67,7 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         words, own = Counter(tokenize(truth)), Counter(tokenize(strip_markdown(pages_md.get(n, ""))))
         found = own + spare
         kept, total = sum((words & found).values()), sum(words.values())
-        spare = (found - words) & own
+        spare = (found - words) & (own - Counter(tokenize(strip_markdown((picture_md or {}).get(n, "")))))
         scan = scans.get(n)
         source = "text layer" if n not in scanned else \
             ("PaddleOCR (cleaned scan)" if scan and scan.get(

@@ -131,7 +131,7 @@ def detect_watermarks(pdf):
         if is_wm:
             confirmed.add(normalize_text(text))
         marked.append((is_wm, page_no, text, rect, s, chars))
-    found = {}
+    found, doubtful = {}, {}
     for is_wm, page_no, text, rect, s, chars in marked:
         # the same phrase, styled like a watermark, on another page is one too
         if is_wm or (normalize_text(text) in confirmed and (s["rotated"] or s["faint"] or s["large"])):
@@ -144,7 +144,8 @@ def detect_watermarks(pdf):
             entry["signals"] |= {
                 k for k, v in s.items() if v and k != "in margin band"}
         elif s["faint"] and s["known word"]:        # a grey PAID badge looks the same: kept, to check
-            wm.doubtful.append((page_no, text))
+            doubtful.setdefault((page_no, normalize_text(text)), text)      # once a page
+    wm.doubtful = [(n, text) for (n, _), text in doubtful.items()]
     wm.found = [{"text": e["text"], "pages": sorted(e["pages"]), "signals": sorted(e["signals"])}
                 for e in found.values()]
     return wm

@@ -35,6 +35,18 @@ def test_text_run_together_with_a_table_stays(before, after):
     assert found == sorted(found) and all(md.count(s) == 1 for s in (before, after) if s), md
 
 
+def test_text_above_a_table_read_as_two_items_stays_above():
+    """The second item reaches above the table: its sentence goes before the table, not into its middle."""
+    d, rows = Both(1), [HEAD] + rows_of("Widget", 8)
+    d.rows(1, 200, rows)
+    d.pdf[0].insert_text((72, 172), BEFORE, fontsize=9)
+    d.doc.add_text(label=DocItemLabel.TEXT, text=flat([r[:1] for r in rows]), prov=prov(1, 70, 191, 190, 331))
+    d.doc.add_text(label=DocItemLabel.TEXT, text=f"{BEFORE} {flat([r[1:] for r in rows])}", prov=prov(1, 70, 163, 440, 331))
+    d.extract()
+    md = d.markdown(1)
+    assert md.count(BEFORE) == 1 and md.index(BEFORE) < md.index("| Widget A"), md
+
+
 def test_a_paragraph_going_on_on_the_next_page_stays():
     d, rows = Both(2), [HEAD] + rows_of("Widget", 8)
     item = d.doc.add_text(label=DocItemLabel.TEXT, text=flat(rows) + " " + AFTER, prov=d.rows(1, 600, rows))
@@ -77,7 +89,7 @@ def margins(label, text, y):
     ("Total due: 1,250.00", 810, DocItemLabel.TEXT, [3]), ("Total due: 1,250.00", 810, DocItemLabel.PAGE_FOOTER, [3]),
     ("Amount due 480.00", 30, DocItemLabel.TEXT, [1]), ("Amount due 480.00", 30, DocItemLabel.PAGE_HEADER, [1]),
     ("Gesamtbetrag 1.250,00 €", 810, DocItemLabel.TEXT, [3]), ("Total à payer 480,00", 810, DocItemLabel.TEXT, [3]),
-    ("Handbook Rev. 1.20", 810, DocItemLabel.TEXT, []),
+    ("Handbook Rev. 1.20", 810, DocItemLabel.TEXT, []), ("Handbook v1.20", 810, DocItemLabel.TEXT, []),
     ("As of 31.12.2026", 810, DocItemLabel.PAGE_FOOTER, []), ("Acme Ltd, Main Street 12", 810, DocItemLabel.TEXT, [])])
 def test_one_line_of_a_repeated_amount_stays(text, y, label, pages):
     assert margins(label, text, y) == pages

@@ -25,7 +25,7 @@ from pdf_extract.tables.extract import extract_tables
 from pdf_extract.images import process_images
 from pdf_extract.llm import LLM_USAGE
 from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip, signature_markdown, visual_lines)
-from pdf_extract.markdown import join_pages, page_markdowns, text_chunks
+from pdf_extract.markdown import image_markdown, join_pages, page_markdowns, text_chunks
 from pdf_extract.analysis import analyse
 from pdf_extract.accuracy import accuracy_report
 from pdf_extract.rebuild import rebuild_and_compare, text_items
@@ -284,11 +284,12 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
 
         # ---------------- 7. ACCURACY ----------------
         with run.step("7/7 ACCURACY CHECK") as notes:
+            picture_md = {n: "\n\n".join(image_markdown(e) for e in entries if e["page"] == n) for n in pages_md}
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
-                                      analysis, markdown, set(scanned), settings)
+                                      analysis, markdown, set(scanned), settings, picture_md)
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
-            quality["toCheck"] += [{"what": f"'{text}' (page {n})", "why": "faint text that could be a watermark, kept"}
+            quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'"}
                                    for n, text in wm.doubtful]
             save_json(paths["out"] / "analysis.json", analysis)
             notes.append(f"text retention {quality['textRetention']}%"

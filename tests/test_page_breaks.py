@@ -7,6 +7,7 @@ from docling_core.types.doc import (BoundingBox, CoordOrigin, DocItemLabel, Docl
 
 from pdf_extract.runlog import Run
 from pdf_extract.tables.extract import extract_tables
+from pdf_extract.tables.lines import CONTINUATION_RE
 
 X = [72, 200, 300, 400]
 HEAD = ["Item", "Qty", "Price", "Note"]
@@ -95,6 +96,9 @@ T, H = DocItemLabel.TEXT, DocItemLabel.SECTION_HEADER
     dict(below=[("Work continued through the summer.", T)]),
     dict(below=[("3. Summer orders", H)]),
     dict(marker="Continued on next page", above=[("The orders of the summer were placed by another buyer.", T)]),
+    # a word of the table's note, by chance
+    dict(below=[("(1) All prices in USD and exclude applicable taxes.", T), ("Prices", T)]),
+    dict(below=[("(1) All prices in USD and exclude applicable taxes.", T)], above=[("in", T)]),
 ])
 def test_text_between_keeps_tables_apart(between):
     assert two_tables(**between) == [8, 8]
@@ -140,6 +144,14 @@ def test_amount_at_the_foot_of_each_page(y, merged):
     ("", ("Rechnung 4712", H), [8, 8]),
     ("", ("Suite 200 Main Street", T), [8, 8]),
     ("Zwischensumme 1.234,00", ("Rechnung 4712", H), [8, 8]),
+    # headings and documents of their own that Docling labels as plain text
+    ("Invoice 1002", None, [8, 8]),
+    ("2. Summer Orders", None, [8, 8]),
+    ("Part B", None, [8, 8]),
+    ("", ("Invoice 1002 total: 500.00", T), [8, 8]),
+    ("", ("Payment of 250.00 USD", T), [8, 8]),
+    ("Page total 1,250.00", ("Payment of 250.00 USD", T), [8, 8]),
+    ("", ("Suite B, Floor 2", T), [8, 8]),
 ])
 def test_page_break_lines_in_other_languages(foot, top, merged):
     """What a running table's page break brings with it does not split it; other text does."""
@@ -147,8 +159,30 @@ def test_page_break_lines_in_other_languages(foot, top, merged):
     a, b = rows_of("Widget", 8), rows_of("Gadget", 8)
     d.table([HEAD] + a, d.rows(1, 600, [HEAD] + a))
     if foot:
-        d.text(1, 740, foot)
+        d.text(1, 760, foot)       # nearer to the table, "2. ..." would be a note of it
     if top:
         d.text(2, 60, *top)
     d.table([HEAD] + b, d.rows(2, 120, [HEAD] + b))
     assert [len(t["rows"]) for t in d.extract()] == merged
+
+
+def test_linked_parts_on_three_pages():
+    """Each part follows the one before, not the first: joined in spite of the text between them."""
+    d, items = Both(3), []
+    for n, name in ((1, "Widget"), (2, "Gadget"), (3, "Gizmo")):
+        if n > 1:
+            d.text(n, 60, "The orders below were placed by another buyer.")
+        rows = [HEAD] + rows_of(name, 8)
+        items.append(d.table(rows, d.rows(n, 120, rows)))
+    tables = d.extract({id(items[1]): items[0], id(items[2]): items[1]})
+    assert [len(t["rows"]) for t in tables] == [24]
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Suite", True), ("Suite du tableau 2", True), ("Suite de la page 3", True), ("Orders (suite)", True),
+    ("Continued from page 3", True), ("Table 2 (cont'd)", True), ("(Forts. von S. 3)", True), ("Orders (continued 2)", True),
+    ("Fortsetzung auf der nächsten Seite", True), ("Suite A", False), ("Suite B, Floor 2", False),
+    ("Suite of products", False), ("Suite 200 Main Street", False), ("Acme Ltd (Suite 200)", False),
+    ("Continued growth in sales", False)])
+def test_continuation_words(text, found):
+    assert bool(CONTINUATION_RE.search(text)) == found
