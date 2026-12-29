@@ -3,14 +3,15 @@ import json
 import re
 
 import pymupdf
-from docling_core.types.doc import DocItemLabel, PictureItem, TableItem
+from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, PictureItem, ProvenanceItem, TableItem
 
-from pdf_extract.config import MERGE_MULTIPAGE_TABLES, TABLE_REGION_MARGIN
+from pdf_extract.config import MERGE_MULTIPAGE_TABLES, PAGE_BAND_SHARE, TABLE_REGION_MARGIN
 from pdf_extract.runlog import plural
-from pdf_extract.text import normalize_text
+from pdf_extract.text import fix_spacing, normalize_text, tokenize
 from pdf_extract.geometry import item_rect, overlap_share, walk
-from pdf_extract.cleanup import CAPTION_START_RE
-from pdf_extract.tables.lines import _components, collect_segments, page_fills
+from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
+from pdf_extract.watermarks import region_text
+from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
@@ -28,6 +29,88 @@ def texts_in(doc, page_no, rect):
                 and rect.contains(pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
             out.append(it)
     return out
+
+
+def keep_outside(doc, pdf, items, taken, wm, first=None):
+    """Before Docling's text items [(item, rect of the table it was read into)] are deleted: an
+    item can reach past the table (a paragraph run together with it, or going on in another
+    column or page). Its words outside the areas `taken` by tables become text of their own,
+    before or after the item. first: the item the table goes in front of - text above the table
+    goes before that one."""
+    for it, rb in items:
+        last = it
+        for k in range(len(it.prov)):
+            n, r = item_rect(it, doc, k)
+            if r is None or not 1 <= n <= len(pdf):
+                continue
+            # above, beside and below the table; a further box of the item as a whole
+            parts = [(r, True)] if k else [(pymupdf.Rect(r.x0, r.y0, r.x1, min(r.y1, rb.y0)), False),
+                                           (pymupdf.Rect(r.x0, max(r.y0, rb.y0), r.x1, min(r.y1, rb.y1)), True),
+                                           (pymupdf.Rect(r.x0, max(r.y0, rb.y1), r.x1, r.y1), True)]
+            for box, after in parts:
+                if box.is_empty:
+                    continue
+                text = fix_spacing(" ".join(region_text(
+                    pdf[n - 1], box, wm, taken if n == it.prov[0].page_no else ()).split()))
+                if not re.search(r"[^\W_]", text):
+                    continue
+                new = doc.insert_text(sibling=last if after else first or it, label=DocItemLabel.TEXT, text=text, after=after,
+                                      prov=ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
+                                          l=box.x0, t=box.y0, r=box.x1, b=box.y1, coord_origin=CoordOrigin.TOPLEFT)))
+                last = new if after else last
+
+
+def text_between(doc, pdf, prev, nxt):
+    """The body text below prev (the last table on its page) and above nxt (the first on the
+    next page). Not counted: captions, footnotes, prev's own notes, "Continued" lines, what
+    is printed on both pages (a repeated title or letterhead, a line in the foot of every
+    page whose amounts differ), and what a table's page break brings with it in any language:
+    a short label with an amount (carried forward, page total) or a few words ("Please turn
+    over") at the foot of the page, a short label with an amount of the page before above the
+    table. A label with a number of its own ("Invoice 1002", "2. Orders") is text."""
+    def body(t, above):
+        """[(text, item)] of the page, and of its part above / below the table."""
+        page = pdf[t["page"] - 1].rect
+        box = t["grid"].get("bbox") or t.get("box")
+        foot = page.y1 - PAGE_BAND_SHARE * page.height
+        part = page if box is None else pymupdf.Rect(page.x0, page.y0, page.x1, box[1]) if above else \
+            pymupdf.Rect(page.x0, box[3], page.x1, page.y1)
+
+        def items(rect):
+            return [(AMOUNT_RE.sub("#", text) if item_rect(it, doc)[1].y0 >= foot else text, it)
+                    for it in texts_in(doc, t["page"], rect) for text in [normalize_text(getattr(it, "text", ""))]]
+        return items(page), items(part) if box is not None else []
+    (on_prev, below), (on_next, above) = body(prev, False), body(nxt, True)
+    both = {text for text, _ in on_prev} & {text for text, _ in on_next}
+    notes = [tokenize(n) for n in prev.get("footnotes", [])]
+    notes_text = f" {' '.join(w for n in notes for w in n)} "
+    before = normalize_text(pdf[prev["page"] - 1].get_text())
+    caption = normalize_text(prev.get("caption") or "")
+
+    def in_notes(text):
+        words = tokenize(text)      # one note, or a piece long enough not to be there by chance
+        return words in notes or (len(words) >= 4 and f" {' '.join(words)} " in notes_text)
+
+    def page_break_line(text, it, is_below):
+        page = pdf[(prev if is_below else nxt)["page"] - 1].rect
+        if it.label == DocItemLabel.SECTION_HEADER or \
+                (is_below and item_rect(it, doc)[1].y1 < page.y1 - 0.15 * page.height):     # the page goes on empty
+            return False
+        label = re.sub(rf"\b(?:{PAGE_WORDS})\s*\d+", "", AMOUNT_RE.sub("#", text))
+        words = re.findall(r"[^\W\d_]+", label)
+        if len(words) > 4 or re.search(r"\d", label):
+            return False
+        if re.search(r"#\W*(?:[^\W\d_]{1,3}\W*)?$", label):
+            return is_below or all(re.search(rf"(?<![\d.,]){re.escape(a)}(?!\d)", before)
+                                   for a in AMOUNT_RE.findall(text))
+        return is_below and len(text) <= 40 and not re.search(r"[.!?。]$|\s[^\W\d_]$", text)     # "Part B"
+    return [it.text for is_below, part in ((True, below), (False, above)) for text, it in part
+            if re.search(r"[^\W_]", text) and text not in both
+            and it.label not in (DocItemLabel.CAPTION, DocItemLabel.FOOTNOTE)
+            and not re.match(r"(?:table|tab\.)\s*\d+", text)            # a caption: continues_on compares it
+            and not CONTINUED_RE.match(text) and not CONTINUATION_RE.search(text)
+            and text != caption and not page_break_line(text, it, is_below)
+            and not (it.label != DocItemLabel.SECTION_HEADER and is_below and in_notes(text))]
 
 
 def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, scanned=()):
@@ -90,9 +173,10 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                     found = [(pymupdf.Rect(x["grid"]["bbox"]), x) for x in form]
                     # Docling's own reading of the form's sections (field blocks it read as text
                     # beside its table) goes: the sections replace it
-                    gone = {id(it): it for x in form for it in texts_in(doc, page_no, pymupdf.Rect(x["grid"]["bbox"]))}
+                    gone = {id(it): (it, b) for b, _ in found for it in texts_in(doc, page_no, b)}
                     if gone:
-                        doc.delete_items(node_items=list(gone.values()))
+                        keep_outside(doc, pdf, gone.values(), [b for b, _ in found], wm)
+                        doc.delete_items(node_items=[it for it, _ in gone.values()])
                     title_kept = bool(texts_in(doc, page_no, box))     # the form's name, still as text
                 else:
                     boxes = side_by_side(page, box, wm, page_info(page_no)["fills"],
@@ -103,10 +187,11 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                 if t is not None and not form and frames:
                     # Docling's text in the part of the frame its box left out: read into the table now
                     own = {id(it) for it in texts_in(doc, page_no, rect + (-m, -m, m, m))}
-                    gone = {id(it): it for rb in frames for it in texts_in(doc, page_no, rb + (-1, -1, 1, 1))
+                    gone = {id(it): (it, rb) for rb in frames for it in texts_in(doc, page_no, rb + (-1, -1, 1, 1))
                             if id(it) not in own}
                     if gone:
-                        doc.delete_items(node_items=list(gone.values()))
+                        keep_outside(doc, pdf, gone.values(), [box], wm)
+                        doc.delete_items(node_items=[it for it, _ in gone.values()])
                 if t is not None and header_lines:
                     t["layout"]["evidence"].insert(0, f"{plural(header_lines, 'line')} right above Docling's "
                                                       "box taken in (header row)")
@@ -140,7 +225,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                  "method": "Docling's own reading", "grid": {}, "confidence": "low",
                  "flags": ["no grid could be built from the PDF's words and lines - Docling's reading kept"],
                  "llm": {"status": "not needed"}, "source": "docling", "note": "", "continues": False, "colX": [],
-                 "spans": None, "gridHeaderRows": None}
+                 "spans": None, "gridHeaderRows": None, "box": rect}
         if t is None:
             continue
         try:
@@ -217,6 +302,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         sibling = inside[0] if inside else picture
         if sibling is None:
             return
+        keep_outside(doc, pdf, [(it, rb) for it in inside], [rb] + covered.get(page_no, []), wm, first=sibling)
         marker += 1
         key = f"RECOVEREDTABLE{marker}X"
         doc.insert_text(sibling=sibling, label=DocItemLabel.TEXT, text=key, after=sibling is picture,
@@ -285,9 +371,11 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         return again
 
     tables = []
-    for piece in pieces:
+    for last, piece in zip([None] + pieces, pieces):        # last: the last part joined to prev, or prev
         prev = tables[-1] if tables else None
-        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1:
+        if MERGE_MULTIPAGE_TABLES and prev and prev["pageEnd"] and piece["page"] == prev["pageEnd"] + 1 \
+                and ((piece["followsId"] is not None and piece["followsId"] == prev["itemId"])
+                     or not text_between(doc, pdf, last, piece)):
             joins = continues_on(prev, piece)
             if joins and merge_tables(prev, piece):
                 continue

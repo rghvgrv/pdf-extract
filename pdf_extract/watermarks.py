@@ -23,6 +23,7 @@ class Watermarks:
         self.words = {}      # page -> [(Rect, word)]
         self.chars = {}      # page -> [(Rect, character)]
         self.found = []      # [{text, pages, signals}]
+        self.doubtful = []   # [(page, text)]: faint watermark words left in the text
 
     def is_word(self, page_no, rect, word):
         w = word.strip(PUNCT)
@@ -74,18 +75,21 @@ def detect_watermarks(pdf):
 
     # flat, normal-size watermarks ("Do Not Pay" tiled behind the text): the same
     # words many times on one page, or lying on top of other text
-    tiles, by_page = Counter(), {}
+    tiles, by_band = Counter(), {}         # by_band: (page, 20 pt band) -> spans, for dense pages
+
+    def bands(page_no, rect):
+        return [(page_no, b) for b in range(int(rect[1] // 20), int(rect[3] // 20) + 1)]
+
     for page_no, height, d, span, text, chars in spans:
         tiles[(page_no, frozenset(tokenize(text)))] += 1
-        by_page.setdefault(page_no, []).append(
-            (pymupdf.Rect(span["bbox"]), normalize_text(text)))
+        for band in bands(page_no, span["bbox"]):
+            by_band.setdefault(band, []).append((span["bbox"], normalize_text(text)))
 
     def overlaps_text(page_no, rect, text):
-        others = by_page.get(page_no, [])
-        if len(others) > 3000:
-            return False
         t = normalize_text(text)
-        return any(o != t and overlap_share(rect, r) >= 0.3 for r, o in others)
+        x0, y0, x1, y1 = rect
+        return any(a < x1 and x0 < c and b < y1 and y0 < d and o != t and overlap_share(rect, (a, b, c, d)) >= 0.3
+                   for band in bands(page_no, rect) for (a, b, c, d), o in by_band.get(band, []))
 
     candidates, places = [], {}
     for page_no, height, d, span, text, chars in spans:
@@ -94,19 +98,22 @@ def detect_watermarks(pdf):
         words = tokenize(text)
         # a long line is a watermark only as a phrase tiled over and over
         # ("Do Not Pay - Sample Do Not Pay - Sample ...")
-        if len(text) > WATERMARK_MAX_CHARS and not (len(words) >= 6 and len(set(words)) <= 0.4 * len(words)):
+        phrase = len(words) >= 6 and len(set(words)) <= 0.4 * len(words)
+        if len(text) > WATERMARK_MAX_CHARS and not phrase:
             continue
         rect = pymupdf.Rect(span["bbox"])
         angle = abs(math.degrees(math.atan2(d[1], d[0]))) % 180
         alpha = span.get("alpha")
+        seen = alpha != 0           # invisible = the OCR layer of a scan: says nothing about how the text looks
         lum = _luminance(span.get("color", 0) or 0)
-        s = {"rotated": WATERMARK_MIN_ANGLE <= angle <= 180 - WATERMARK_MIN_ANGLE,
+        s = {"rotated": seen and WATERMARK_MIN_ANGLE <= angle <= 180 - WATERMARK_MIN_ANGLE,
              "large": bool(body) and span["size"] >= body * WATERMARK_SIZE_RATIO,
-             "faint": WATERMARK_LIGHT_LUMINANCE <= lum < 0.97
-             or (alpha is not None and alpha / 255 <= WATERMARK_MAX_OPACITY),
+             "faint": seen and (WATERMARK_LIGHT_LUMINANCE <= lum < 0.97
+                                or (alpha is not None and alpha / 255 <= WATERMARK_MAX_OPACITY)),
              "known word": bool(WATERMARK_WORDS_RE.search(text)),
              "in margin band": rect.y1 <= height * PAGE_BAND_SHARE or rect.y0 >= height * (1 - PAGE_BAND_SHARE),
              "tiled": tiles[(page_no, frozenset(tokenize(text)))] >= 3}
+        s["tiled"] = s["tiled"] or (phrase and s["known word"])
         s["on other text"] = s["faint"] and overlaps_text(page_no, rect, text)
         place = (normalize_text(text), round(
             rect.x0 / 20), round(rect.y0 / 20))
@@ -120,11 +127,11 @@ def detect_watermarks(pdf):
         is_wm = (s["rotated"] and (s["known word"] or s["faint"] or s["repeated"])) or \
             (s["large"] and not s["in margin band"]
              and (s["faint"] or s["repeated"])) or \
-            (s["faint"] and (s["known word"] or s["tiled"] or s["on other text"]))
+            (s["faint"] and (s["tiled"] or s["on other text"] or (s["known word"] and s["repeated"])))
         if is_wm:
             confirmed.add(normalize_text(text))
         marked.append((is_wm, page_no, text, rect, s, chars))
-    found = {}
+    found, doubtful = {}, {}
     for is_wm, page_no, text, rect, s, chars in marked:
         # the same phrase, styled like a watermark, on another page is one too
         if is_wm or (normalize_text(text) in confirmed and (s["rotated"] or s["faint"] or s["large"])):
@@ -136,6 +143,9 @@ def detect_watermarks(pdf):
             entry["pages"].add(page_no)
             entry["signals"] |= {
                 k for k, v in s.items() if v and k != "in margin band"}
+        elif s["faint"] and s["known word"]:        # a grey PAID badge looks the same: kept, to check
+            doubtful.setdefault((page_no, normalize_text(text)), text)      # once a page
+    wm.doubtful = [(n, text) for (n, _), text in doubtful.items()]
     wm.found = [{"text": e["text"], "pages": sorted(e["pages"]), "signals": sorted(e["signals"])}
                 for e in found.values()]
     return wm
@@ -161,15 +171,30 @@ def strip_words(text, budget, eligible):
     return text, removed
 
 
-def trim_residue(text, near_words):
+def letters_in(wm, page_no, rect):
+    """How often each watermark letter lies in rect. A big rotated watermark's box covers
+    half the page: only its letters tell what it is printed on."""
+    x0, y0, x1, y1 = rect
+    return Counter(c for r, c in wm.chars.get(page_no, [])
+                   if x0 <= (r.x0 + r.x1) / 2 <= x1 and y0 <= (r.y0 + r.y1) / 2 <= y1)
+
+
+def made_of(text, letters):
+    """Every letter of text is one of these watermark letters."""
+    return not Counter(re.sub(r"[\W\d_]", "", text)) - letters
+
+
+def trim_residue(text, near_words, letters=None):
     """What a removed tiled watermark leaves at the start or end of an item: its dashes
-    and the letters of a word cut at the line end ("- - - - - Samp PART C" -> "PART C")."""
+    and the letters of a word cut at the line end ("- - - - - Samp PART C" -> "PART C").
+    letters: the watermark letters on this item (letters_in); a word of other letters stays."""
     def residue(token):
         w = token.strip(PUNCT + "-\u2013\u2014")
         # ponytail: a real first / last word that is the start or end of a watermark word
         # ("No" before "Not") would go too; only items lying on watermark words get here
         # a whole watermark word is strip_words' job: it keeps a real "Pay" once the page's count is used up
-        return not w or any(m != w and (m.startswith(w) or m.endswith(w)) for m in near_words)
+        return not w or ((letters is None or made_of(w, letters))
+                         and any(m != w and (m.startswith(w) or m.endswith(w)) for m in near_words))
     tokens = text.split()
     while tokens and residue(tokens[0]):
         tokens.pop(0)
@@ -210,20 +235,21 @@ def remove_watermarks(doc, wm):
                     if getattr(cell, "bbox", None) is not None:
                         b = cell.bbox.to_top_left_origin(height)
                         cr = pymupdf.Rect(b.l, b.t, b.r, b.b)
+                        on_cell = letters_in(wm, page_no, cr)
                         eligible = Counter(
-                            w for r, w in near if r.intersects(cr))
+                            w for r, w in near if r.intersects(cr) and made_of(w, on_cell))
                     cell.text, k = strip_words(cell.text, budget, eligible)
                     removed += k
                 continue
+            on_item = letters_in(wm, page_no, item_rect(item, doc)[1])
             new, k = strip_words(
-                item.text, budget, Counter(w for _, w in near))
-            trimmed = trim_residue(new, {w for _, w in near})
+                item.text, budget, Counter(w for _, w in near if made_of(w, on_item)))
+            trimmed = trim_residue(new, {w for _, w in near}, on_item)
             k += trimmed != new
             new = trimmed
             letters = re.sub(r"[\W\d_]", "", item.text or "")
             # rotated text sometimes comes out letter by letter ("C", "ON")
-            fragment = 0 < len(letters) <= 3 and letters.upper(
-            ) in "".join(w for _, w in near).upper()
+            fragment = 0 < len(letters) <= 3 and made_of(letters, on_item)
             if not new.strip() or fragment:
                 item.content_layer = ContentLayer.BACKGROUND
                 removed += max(k, 1)

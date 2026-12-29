@@ -25,7 +25,7 @@ from pdf_extract.tables.extract import extract_tables
 from pdf_extract.images import process_images
 from pdf_extract.llm import LLM_USAGE
 from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip, signature_markdown, visual_lines)
-from pdf_extract.markdown import join_pages, page_markdowns, text_chunks
+from pdf_extract.markdown import image_markdown, join_pages, page_markdowns, text_chunks
 from pdf_extract.analysis import analyse
 from pdf_extract.accuracy import accuracy_report
 from pdf_extract.rebuild import rebuild_and_compare, text_items
@@ -95,7 +95,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             run.warn(f"Docling status is {status} - some pages may be missing")
         doc = conversion.document
         notes.append(f"{plural(len(doc.pages), 'page')}"
-                     + (f", {len(scan_report)} scanned pages cleaned" if scan_report else ""))
+                     + (f", {sum('failed' not in s for s in scan_report)} scanned pages cleaned" if scan_report else ""))
 
     with pymupdf.open(work_path) as pdf:
         # ---------------- 2. CLEAN TEXT ----------------
@@ -284,8 +284,13 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
 
         # ---------------- 7. ACCURACY ----------------
         with run.step("7/7 ACCURACY CHECK") as notes:
+            picture_md = {n: "\n\n".join(image_markdown(e) for e in entries if e["page"] == n) for n in pages_md}
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
-                                      analysis, markdown, set(scanned), settings)
+                                      analysis, markdown, set(scanned), settings, picture_md)
+            quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
+                                   for s in scan_report for why in s.get("toCheck", [])]
+            quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'"}
+                                   for n, text in wm.doubtful]
             save_json(paths["out"] / "analysis.json", analysis)
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"
@@ -367,7 +372,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
     }
     save_json(paths["out"] / "document.json", result)
     try:                                            # rebuilt.pdf and rebuild.json: the PDF made again from the data
-        rebuilt = rebuild_and_compare(src, paths["out"])
+        # cleaned scans are other pages than src's (straightened, OCR text): src is searched on its own then
+        rebuilt = rebuild_and_compare(src, paths["out"], wm if work_path == src else None)
         log(f"   rebuilt       {rebuilt['score']}% of the words in place (rebuild.json)")
     except Exception as ex:
         log(f"   rebuilt       failed: {type(ex).__name__}: {ex}")

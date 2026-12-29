@@ -111,7 +111,11 @@ def fill_empty_pages(doc, pdf, wm, scanned, run):
     return filled
 
 
-AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}\b")
+# 1,250.00  1,25,000.00  1.250,00  1 250,00  1'250.00  500.00  500,00
+AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?|\d{1,3}(?:[.'’ \u00a0\u202f]\d{3})+,\d{2}\b|"
+                       r"\d{1,3}(?:['’ \u00a0\u202f]\d{3})+\.\d{2}\b|\d+[.,]\d{2}\b")
+VERSION_RE = re.compile(r"(?:\b(?:v|ver|version|rev|revision|form|formular|section|edition|ausgabe|stand)(?:\b\.?|(?=\d))|§)"
+                        r"[\s:]*\d+(?:[.,]\d+)+", re.I)      # "Rev. 1.20", "v1.20": not an amount
 
 
 def page_like(items):
@@ -130,7 +134,9 @@ def headers_and_footers(doc, n_pages):
     Docling labelled, plus text it left in the body that repeats in the top
     or bottom band of many pages. Numbers may differ only as page numbers do
     ("Page 3" = "Page 4", page_like); a line with other changing numbers or an
-    amount on one page is kept as text, also when Docling labelled it.
+    amount on one page is kept as text, also when Docling labelled it. Of a line
+    repeating the same amount ("Total due: 1,250.00") one stays: the last footer,
+    the first header (not between the parts of a table running over the pages).
     Returns ({pageHeaders, pageFooters}, {page: [Rect]})."""
     found = {"pageHeaders": {}, "pageFooters": {}}
     rects = {}
@@ -147,6 +153,11 @@ def headers_and_footers(doc, n_pages):
     # Docling's own headers and footers, except a line whose numbers differ from page to page
     # without counting pages ("Closing balance 1,234.00" at the foot of each page of a bank
     # statement), or an amount on one page only: that is the page's own text and goes back
+    def kept_amount(kind, page_no, item, pages):
+        """Is this the one line of a repeated amount (not a date, "31.12.2026", or a version) that stays?"""
+        amount = re.search(rf"(?<![\d.,])(?:{AMOUNT_RE.pattern})(?![.,]?\d)", VERSION_RE.sub("", item.text))
+        return amount is not None and page_no == (min if kind == "pageHeaders" else max)(pages)
+
     docling = []
     for item, _ in walk(doc, layers={ContentLayer.FURNITURE}):
         if isinstance(item, TextItem) and (item.text or "").strip():
@@ -163,6 +174,9 @@ def headers_and_footers(doc, n_pages):
         top = rect is not None and rect.y1 <= doc.pages[page_no].size.height / 2
         kind = "pageHeaders" if item.label == DocItemLabel.PAGE_HEADER or \
             (item.label != DocItemLabel.PAGE_FOOTER and top) else "pageFooters"
+        if kept_amount(kind, page_no, item, [p for p, _ in lines]):
+            item.content_layer = ContentLayer.BODY
+            continue
         record(kind, item, "docling")
 
     band_items, pages_of, texts_of = [], {}, {}
@@ -191,6 +205,8 @@ def headers_and_footers(doc, n_pages):
     for key, item in band_items:
         if (n_pages >= 2 and len(pages_of[key]) >= need and page_like(texts_of[key])) \
                 or PAGE_NUMBER_RE.match(item.text):
+            if not PAGE_NUMBER_RE.match(item.text) and kept_amount(key[0], item_rect(item, doc)[0], item, pages_of[key]):
+                continue
             item.content_layer = ContentLayer.FURNITURE
             record(key[0], item, "repeated in the page margin")
             moved += 1

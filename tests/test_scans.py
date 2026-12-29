@@ -1,0 +1,172 @@
+"""Scanned pages: a bad page does not cost the PDF, nothing read is lost silently, light text on
+dark banners survives the clean-up. The OCR engine is a stand-in, no model is loaded."""
+import numpy as np
+import pymupdf
+import pytest
+
+from pdf_extract import scans
+from pdf_extract.config import Settings
+from pdf_extract.runlog import Cancelled, Run
+
+
+class Ocr:
+    """Reads the given [(text, score, (x0, y0, x1, y1) in PDF points)] on every 300 dpi page."""
+
+    def __init__(self, lines):
+        self.lines = lines
+
+    def predict(self, image):
+        k = 300 / 72
+        return [{"rec_texts": [t for t, _, _ in self.lines], "rec_scores": [s for _, s, _ in self.lines],
+                 "rec_polys": [[(a * k, b * k), (c * k, b * k), (c * k, d * k), (a * k, d * k)]
+                               for _, _, (a, b, c, d) in self.lines]}]
+
+
+class Models:
+    def __init__(self, lines):
+        self.engine = Ocr(lines)
+
+    def ocr(self, run):
+        return self.engine
+
+
+GOOD = [(f"Line {i} of the scanned letter", 0.98, (50, 60 + 20 * i, 300, 72 + 20 * i)) for i in range(9)]
+
+
+def prepare(tmp_path, lines=GOOD, pages=1, scanned=(1,), run=None, models=None):
+    pdf = pymupdf.open()
+    for n in range(pages):
+        # each page its own size: the order can be checked
+        pdf.new_page(width=400 + 10 * n, height=600).insert_text((50, 72), f"page {n + 1}")
+    pdf.save(tmp_path / "in.pdf")
+    run = run or Run("test")
+    out, report = scans.prepare_scans(tmp_path / "in.pdf", list(scanned), tmp_path / "out.pdf",
+                                      models or Models(lines), Settings(), run)
+    return pymupdf.open(out), report, run
+
+
+@pytest.mark.parametrize("broken", ["scan_image", "ocr layer"])
+def test_a_failing_page_keeps_the_original(tmp_path, monkeypatch, broken):
+    """Whether it fails before or after its new page was begun."""
+    if broken == "scan_image":
+        real = scans.scan_image
+
+        def scan_image(page):
+            if page.number == 1:
+                raise ValueError("bad image")
+            return real(page)
+        monkeypatch.setattr(scans, "scan_image", scan_image)
+    else:
+        real = pymupdf.Page.insert_image
+
+        def insert_image(page, *args, **kwargs):
+            if page.rect.width == 410:
+                raise ValueError("bad image")
+            return real(page, *args, **kwargs)
+        monkeypatch.setattr(pymupdf.Page, "insert_image", insert_image)
+    pdf, report, run = prepare(tmp_path, pages=4, scanned=(1, 2, 3))
+    assert [round(p.rect.width) for p in pdf] == [400, 410, 420, 430]
+    assert "page 2" in pdf[1].get_text() and not pdf[1].get_images()         # the original page
+    assert "Line 3" in pdf[2].get_text() and pdf[2].get_images()             # the others are cleaned
+    assert [e["page"] for e in report] == [1, 2, 3]
+    assert report[1]["toCheck"] and not report[0].get("toCheck")
+    assert any("page 2" in i["message"] and i["level"] == "WARNING" for i in run.issues)
+
+
+def test_cancel_still_stops(tmp_path):
+    with pytest.raises(Cancelled):
+        prepare(tmp_path, run=Run("test", should_stop=lambda: "cancel"))
+
+
+def test_dropped_lines_are_counted_and_flagged(tmp_path):
+    bad = [("smudged words nobody can read", 0.3, (50, 300 + 20 * i, 300, 312 + 20 * i)) for i in range(3)]
+    pdf, (entry,), _ = prepare(tmp_path, GOOD + bad)
+    assert entry["droppedLines"] == 3 and entry["ocrLinesKept"] == 9
+    assert "3 unreadable OCR lines" in entry["toCheck"][0]
+    assert "smudged" not in pdf[0].get_text()
+
+
+def test_a_few_specks_are_not_flagged(tmp_path):
+    _, (entry,), _ = prepare(tmp_path, GOOD + [("'", 0.2, (10, 10, 12, 12)), (".,", 0.3, (380, 10, 384, 12))])
+    assert entry["droppedLines"] == 2 and "toCheck" not in entry
+
+
+def test_vertical_text_is_kept(tmp_path):
+    box = (370, 100, 382, 330)
+    pdf, (entry,), _ = prepare(tmp_path, GOOD + [("Reference 2024-118 archived", 0.97, box)])
+    assert entry["ocrLinesKept"] == 10
+    line = [ln for b in pdf[0].get_text("dict")["blocks"] for ln in b.get("lines", []) if abs(ln["dir"][1]) > 0.9]
+    assert ["".join(s["text"] for s in ln["spans"]) for ln in line] == ["Reference 2024-118 archived"]
+    assert all(abs(a - b) < 5 for a, b in zip(line[0]["bbox"], box)), line[0]["bbox"]
+
+
+def test_vertical_text_read_upside_down(tmp_path):
+    """Bottom-to-top text comes back as a doubtful misreading: read again turned, or flagged - never inserted."""
+    class Turned(Ocr):
+        def predict(self, image):
+            if image.shape[0] < 100:                 # the line's own crop, turned upright
+                return [{"rec_texts": [again], "rec_scores": [score], "rec_polys": [[(0, 0), (900, 0), (900, 40)]]}]
+            return super().predict(image)
+    lines = GOOD + [("efc o", 0.72, (370, 100, 382, 330))]
+    for again, score in (("Reference 2024-118", 0.99), ("0 c13", 0.7)):
+        models = Models(lines)
+        models.engine = Turned(lines)
+        pdf, (entry,), _ = prepare(tmp_path, models=models)
+        text = pdf[0].get_text()
+        pdf.close()
+        assert "efc o" not in text
+        assert ("Reference 2024-118" in text) == (score > 0.9)
+        assert entry.get("toCheck") == (None if score > 0.9 else ["1 line of vertical text not read reliably"])
+        # counted as used, not as first read
+        assert entry["lowConfidenceLines"] == (0 if score > 0.9 else 1)
+        assert entry["ocrConfidence"] == scans.mean_confidence(GOOD + [(again, score, None)] if score > 0.9 else lines)
+
+
+@pytest.mark.parametrize("box", [(370, 100, 382, 330), (405, 100, 417, 200)])      # the second: outside the page
+def test_a_line_that_cannot_be_read_again_does_not_cost_the_page(tmp_path, box):
+    class Failing(Ocr):
+        def predict(self, image):
+            if image.shape[0] < 100:
+                raise RuntimeError("crop too small")
+            return super().predict(image)
+    lines = GOOD + [("efc o", 0.72, box)]
+    models = Models(lines)
+    models.engine = Failing(lines)
+    pdf, (entry,), _ = prepare(tmp_path, models=models)
+    assert "failed" not in entry and entry["ocrLinesKept"] == 9 and "Line 3" in pdf[0].get_text()
+    assert entry["toCheck"] == ["1 line of vertical text not read reliably"]
+
+
+@pytest.mark.parametrize("dark", [30, 90, 140])
+def test_light_text_on_a_dark_banner_survives(dark):
+    """Text and banner keep their contrast everywhere, also at the ends of the lines."""
+    page = pymupdf.open().new_page()
+    page.draw_rect(pymupdf.Rect(0, 80, 595, 200), fill=[dark / 255] * 3, color=None)
+    for y in (107, 143, 179):
+        page.insert_text((60, y), "INVOICE 20418 Total due 9,310.55", fontsize=20, color=(1, 1, 1))
+    for y in range(400, 760, 16):
+        page.insert_text((60, y), "Goods are delivered within thirty days of the order date", fontsize=10)
+    before, _ = scans.scan_image(page)
+    after, done = scans.clean_scan(before)
+    assert done["backgroundFlattened"]
+    contrast = []
+    for y in range(340, 820, 25):
+        for x in range(240, 1700, 100):
+            a, b = before[y:y + 25, x:x + 100], after[y:y + 25, x:x + 100]
+            text, ground = a > 250, a < dark + 5
+            if text.sum() > 100 and ground.sum() > 100:
+                contrast.append(float(np.median(b[text])) - float(np.median(b[ground])))
+    assert len(contrast) > 50 and min(contrast) > 0.7 * (255 - dark), min(contrast)
+
+
+@pytest.mark.parametrize("darkest", [0.65, 0.4])
+def test_shadow_is_still_flattened(darkest):
+    page = pymupdf.open().new_page()
+    for y in range(60, 780, 16):
+        page.insert_text((60, y), "Goods are delivered within thirty days of the order date", fontsize=10)
+    gray, _ = scans.scan_image(page)
+    shadow = (gray * np.linspace(1, darkest, gray.shape[1])).astype(np.uint8)
+    after, done = scans.clean_scan(shadow)
+    assert done["backgroundFlattened"]
+    margin = after[60:200]                       # above the text: bare paper, white from side to side
+    assert np.percentile(margin, 5) > 245

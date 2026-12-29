@@ -37,7 +37,7 @@ flowchart LR
 | `pdf_extract/pipeline.py` | the seven steps for one PDF |
 | `pdf_extract/models.py` | Docling and PaddleOCR, loaded once |
 | `pdf_extract/llm.py` | Ollama calls and their token usage |
-| `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
+| `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer; a page that fails keeps its original |
 | `pdf_extract/watermarks.py` | text watermarks |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
 | `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract |
@@ -60,5 +60,5 @@ Dependencies only point down this list's layers: `config` / `prompts` / `text` a
 | Input | PDF files or folders as arguments; with none, `INPUT_PDF` in `config.py` (one PDF), or `Doc/` when it is `None` |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
 | Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |
-| Tests | `test_extract_pdfs.py` (regression), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`) |
+| Tests | `test_extract_pdfs.py` (regression), `tests/` (pytest: pipeline, page breaks, text loss, watermarks, scans, accuracy, UI), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`) |
 | Time, CPU only | 1 to 3 min per 10 pages without Ollama; the LLM adds 3 to 12 min per document |

@@ -58,9 +58,11 @@ SCAN_MAX_SKEW = 10                # degrees searched when straightening
 SCAN_SKEW_WORK_WIDTH = 1000       # px, the skew search runs on a small copy
 SCAN_UNEVEN_BACKGROUND = 12       # grey-level spread of the paper above which
 # shadows / yellowing are flattened out
+SCAN_BANNER_SHARE = 0.6           # background darker than this share of the paper = a dark banner, not flattened
 SCAN_DENOISE = True               # strength is set per page from its measured noise
 SCAN_JPEG_QUALITY = 90            # cleaned page images in scans_cleaned.pdf
 SCAN_MIN_LINE_CONFIDENCE = 0.5    # OCR lines below this are left out (noise)
+SCAN_DROPPED_SHARE = 0.1          # this share of a page's OCR characters left out -> "check this page"
 SCAN_LOW_CONFIDENCE = 0.85        # page average below this -> "check this page"
 SCAN_ROTATION_RETRY = 0.75        # below this, also try the page turned 90/180/270
 

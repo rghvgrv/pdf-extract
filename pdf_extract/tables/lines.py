@@ -37,6 +37,18 @@ CONTINUED_RE = re.compile(r"^\(?\s*(?:continued|cont(?:inued|\.|')?(?:\s+(?:on|t
                           r"continua|continuación|vervolg)\s*\)?[.:]*\s*$", re.I)
 
 
+# "... (continued)" in a caption or heading, in the languages of CONTINUED_RE and a few more
+_CONT = (r"cont(?:inued|'d|d|\.)|fortsetzung|forts\.|suite(?!\s+\d)|continua(?:tion|ción|cion|ção|zione)?|segue|seguito|"
+         r"vervolg|продолжение|ciąg dalszy|devamı|续表?|續表?|続き")
+PAGE_WORDS = r"page|p\.|seite|s\.|blatt|página|pagina|strona|страниц\w*|стр\.|sayfa\w*"
+# what may follow it: a number, or words up to the table or page meant ("suite du tableau 2"), so that
+# "Suite A", "Suite of products" and "Continued growth in sales" are text
+_CONT_OF = (rf"(?:\s+\d+|[\s,:]+(?:\S+\s+){{0,3}}(?:{PAGE_WORDS}|table|tab\.|tabelle|tableau|tabla|tabela|tabella|tabel|"
+            r"таблиц\w*|tablo\w*|previous|next|overleaf)(?!\w)[^()]{0,20})?\W*")
+CONTINUATION_RE = re.compile(rf"\(\s*(?:{_CONT}){_CONT_OF}\)|[-–—:,]\s*(?:{_CONT})\W*$|\bcont(?:inued|'d|d|\.)\W*$|"
+                             rf"^(?:{_CONT}){_CONT_OF}$|(?:续表|續表|続き)", re.I)
+
+
 # ----------------------------------------------------------------------
 # Drawn lines: borders, rules and the edges of shaded areas
 # ----------------------------------------------------------------------

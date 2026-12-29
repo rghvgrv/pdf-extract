@@ -1,9 +1,15 @@
 """Rebuild and compare (pdf_extract/rebuild.py) on a small PDF made here: no Docling, no models."""
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pymupdf
+from docling_core.types.doc import DoclingDocument, Size
 
-from pdf_extract.rebuild import rebuild_and_compare
+from pdf_extract import pipeline, rebuild
+from pdf_extract.config import Settings
+from pdf_extract.rebuild import _near, rebuild_and_compare
 
 
 def make_run(tmp_path, drop_last=False):
@@ -45,3 +51,42 @@ def test_rebuild_counts_lost_words(tmp_path):
     p = rebuild_and_compare(src, out)["pages"][0]
     assert p["missing"] == 3 and set(p["missingWords"]) == {"costs", "stayed", "flat"}, p
     assert p["score"] <= 80, p
+
+
+def test_ink_does_not_wrap_round_the_page_edges():
+    for edge, opposite in [(np.s_[:, 0], np.s_[:, -1]), (np.s_[0, :], np.s_[-1, :])]:
+        for a, b in [(edge, opposite), (opposite, edge)]:
+            ink = np.zeros((20, 30), bool)
+            ink[a] = True
+            near = _near(ink)
+            assert near.shape == ink.shape and near[a].all() and not near[b].any()
+    ink = np.zeros((20, 30), bool)
+    ink[10, 10] = True
+    assert _near(ink).sum() == 25 and _near(ink)[8:13, 8:13].all()
+
+
+def test_watermarks_are_searched_once_unless_the_scans_were_cleaned(tmp_path, monkeypatch):
+    """process_pdf with an empty Docling document: the rebuild uses the watermarks of step 2 when both
+    read the same PDF, and searches the original itself when step 2 read a copy with cleaned scans."""
+    src, _ = make_run(tmp_path)
+    copy = tmp_path / "cleaned.pdf"
+    copy.write_bytes(src.read_bytes())
+    searched = []
+    for module in (pipeline, rebuild):
+        def detect(pdf, real=module.detect_watermarks):
+            searched.append(Path(pdf.name).name)
+            return real(pdf)
+        monkeypatch.setattr(module, "detect_watermarks", detect)
+
+    def convert(path, do_ocr, run):
+        doc = DoclingDocument(name="in")
+        doc.add_page(page_no=1, size=Size(width=300, height=200))
+        return SimpleNamespace(status=SimpleNamespace(name="SUCCESS"), document=doc)
+    models = SimpleNamespace(convert=convert, classifier_ok=True, ocr_unavailable=True)
+    settings = Settings(ocr=False, vision=False, llm=False, table_llm="off")
+    out = pipeline.process_pdf(src, tmp_path / "a", settings, models)["output"]
+    assert searched == ["in.pdf"] and (Path(out) / "rebuild.json").exists()
+    searched.clear()
+    monkeypatch.setattr(pipeline, "prepare_scans", lambda *a: (copy, []))
+    pipeline.process_pdf(src, tmp_path / "b", settings, models)
+    assert searched == ["cleaned.pdf", "in.pdf"]

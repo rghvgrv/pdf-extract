@@ -9,6 +9,7 @@ import numpy as np
 import pymupdf
 
 from pdf_extract.geometry import item_rect, walk
+from pdf_extract.text import fix_chars
 from pdf_extract.watermarks import detect_watermarks
 
 LINE_PT = 10           # a word in place: on the same line as in the original (this far up or down)...
@@ -165,7 +166,7 @@ def _words(page, skip=()):
     """(word, x, y) of the page's words; words on watermark letters (skip: their boxes) left out."""
     out = []
     for x0, y0, x1, y1, w, *_ in page.get_text("words"):
-        w = re.sub(r"^\W+|\W+$", "", w).lower()
+        w = re.sub(r"^\W+|\W+$", "", fix_chars(w)).lower()
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         if w and not any(r.x0 - 1 <= cx <= r.x1 + 1 and r.y0 - 1 <= cy <= r.y1 + 1 for r in skip):
             out.append((w, (x0 + x1) / 2, (y0 + y1) / 2))
@@ -200,11 +201,12 @@ def _grey(page):
 
 def _near(ink, r=2):
     """Ink grown by r pixels: small shifts between two renderings are not differences."""
+    ink = np.pad(ink, r)            # an empty border: np.roll would carry ink over to the opposite edge
     out = ink.copy()
     for dy in range(-r, r + 1):
         for dx in range(-r, r + 1):
             out |= np.roll(np.roll(ink, dy, 0), dx, 1)
-    return out
+    return out[r:-r, r:-r]
 
 
 def ink_diff(pa, pb, path):
@@ -223,15 +225,15 @@ def ink_diff(pa, pb, path):
     return round(100 * (union - int(only_a.sum()) - int(only_b.sum())) / union, 1) if union else 100.0
 
 
-def compare(src, out_dir):
+def compare(src, out_dir, wm=None):
     """rebuild.json and rebuild/page_N.png in out_dir: per page, the word score (words of the
     original found in place on the rebuilt page; watermark words left out), moved, missing and
-    extra words, and the ink match."""
+    extra words, and the ink match. wm: the watermarks of src when already detected."""
     out_dir = Path(out_dir)
     (out_dir / "rebuild").mkdir(exist_ok=True)
     pages = []
     with pymupdf.open(src) as pa, pymupdf.open(out_dir / "rebuilt.pdf") as pb:
-        wm = detect_watermarks(pa)            # the extraction leaves watermarks out on purpose
+        wm = wm or detect_watermarks(pa)      # the extraction leaves watermarks out on purpose
         for n in range(1, len(pa) + 1):
             a, b = _words(pa[n - 1], [r for r, _ in wm.chars.get(n, [])]), _words(pb[n - 1])
             in_place, moved, missing, extra = word_diff(a, b)
@@ -249,9 +251,9 @@ def compare(src, out_dir):
     return report
 
 
-def rebuild_and_compare(src, out_dir):
+def rebuild_and_compare(src, out_dir, wm=None):
     rebuild_pdf(src, out_dir)
-    return compare(src, out_dir)
+    return compare(src, out_dir, wm)
 
 
 if __name__ == "__main__":                      # rebuild an earlier run: rebuild.py <pdf> <run output folder>

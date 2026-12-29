@@ -8,11 +8,11 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 
 ## Features
 
-- **Text**: reading order (multi-column too: a page in two columns is read column by column, band by band, with a heading over both columns in its place), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text), text watermarks removed, a page Docling returns empty filled from the PDF's text layer (with a warning), paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
+- **Text**: reading order (multi-column too: a page in two columns is read column by column, band by band, with a heading over both columns in its place), page headers / footers / page numbers moved out of the body (a line whose numbers change from page to page other than as page numbers, such as a closing balance, stays in the text; of a line repeating the same amount one stays), text watermarks removed (a grey word such as PAID that could be a badge is kept and listed under `quality.toCheck`), a page Docling returns empty filled from the PDF's text layer (with a warning), paragraphs split across columns or pages joined, ligatures, soft hyphens and letter-spaced words fixed.
 - **Tables**: every value comes from the PDF's own text, not from OCR or a model.
   - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows; a table going on over the page joined into one, also when a column is empty on the next page.
   - Tables Docling misses are recovered from ruling lines or from column-aligned text.
-  - Two tables side by side are split; tables continuing on the next page are merged.
+  - Two tables side by side are split; tables continuing on the next page are merged, unless there is other text between them (a "continued" caption, a carried-forward line or a page total at the page foot does not count).
   - Captions, footnotes and notes kept; superscripts (`cm²`, footnote markers) and math-font minus signs handled.
   - Doubtful tables are flagged for review.
 - **Charts drawn as vectors**: data read straight from the drawing, exact to the axis.
@@ -21,7 +21,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
   - Pie charts: shares from slice areas, names from the legend or slice labels, printed values kept.
   - Several charts inside one picture are separated and titled.
 - **Pictures**: saved and classified; PaddleOCR text; description and chart data from the vision model (raster charts); QR / barcodes decoded.
-- **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer.
+- **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer, vertical text included. A page that cannot be cleaned keeps its original; that, and a page where much of the OCR was unreadable, is listed under `quality.toCheck`.
 - **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
 - **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
 
@@ -202,7 +202,7 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 
