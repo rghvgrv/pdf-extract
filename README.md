@@ -12,7 +12,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 - **Tables**: every value comes from the PDF's own text, not from OCR or a model.
   - Ruled, partly ruled and borderless tables; merged cells; multi-level headers; title rows; field lists; wrapped rows; a table going on over the page joined into one, also when a column is empty on the next page.
   - Tables Docling misses are recovered from ruling lines or from column-aligned text.
-  - Two tables side by side are split; tables continuing on the next page are merged, unless there is other text between them.
+  - Two tables side by side are split; tables continuing on the next page are merged, unless there is other text between them (a "continued" caption, a carried-forward line or a page total at the page foot does not count).
   - Captions, footnotes and notes kept; superscripts (`cm²`, footnote markers) and math-font minus signs handled.
   - Doubtful tables are flagged for review.
 - **Charts drawn as vectors**: data read straight from the drawing, exact to the axis.

@@ -13,8 +13,12 @@ from pdf_extract.watermarks import region_text
 
 def in_text(value, text):
     """Is the value in the text (both normalized)? Spacing, punctuation, currency and thousands
-    separators may differ, but it must not be a part of a longer number or word: "123" is not in
-    "2026-01-23" or "$5,123"."""
+    separators may differ (1,250.00 or 1.250,00), but it must not be a part of a longer number
+    or word: "123" is not in "2026-01-23" or "$5,123"."""
+    # thousands separators go, a decimal comma becomes a point: "1.250,00" -> "1250.00"
+    value = re.sub(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+(?=,\d{1,2}(?!\d))|(?<![\d.,])\d{1,3}(?:\.\d{3}){2,}(?![\d.,])",
+                   lambda m: m[0].replace(".", ""), value)
+    value = re.sub(r"(?<![\d,])(\d+),(\d{1,2}|\d{4,})(?![\d,])", r"\1.\2", value)
     chars = re.findall(r"([\W_]*)([^\W_])", value)
     if not chars:
         return value in text
@@ -32,7 +36,7 @@ def in_text(value, text):
     before = r"(?<!\d)(?<!\d[.,])" if first.isdigit() else r"(?<![a-z])" if first.isascii() else ""
     after = r"(?![a-z])" if last.isascii() else ""          # other scripts may write without spaces
     if last.isdigit():                                      # 35 = 35.00, 12.5 = 12.50
-        after = (r"0*" if re.search(r"\d\.\d+[\W_]*$", value) else r"(?:\.0+)?") + r"(?!\d|[.,]\d)"
+        after = (r"0*" if re.search(r"\d\.\d+[\W_]*$", value) else "") + r"(?:[.,]00?)?(?!\d|[.,]\d)"
     return re.search(before + pattern + after, text) is not None
 
 

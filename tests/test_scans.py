@@ -141,12 +141,13 @@ def test_light_text_on_a_dark_banner_survives(dark):
     assert len(contrast) > 50 and min(contrast) > 0.7 * (255 - dark), min(contrast)
 
 
-def test_shadow_is_still_flattened():
+@pytest.mark.parametrize("darkest", [0.65, 0.4])
+def test_shadow_is_still_flattened(darkest):
     page = pymupdf.open().new_page()
     for y in range(60, 780, 16):
         page.insert_text((60, y), "Goods are delivered within thirty days of the order date", fontsize=10)
     gray, _ = scans.scan_image(page)
-    shadow = (gray * np.linspace(1, 0.65, gray.shape[1])).astype(np.uint8)
+    shadow = (gray * np.linspace(1, darkest, gray.shape[1])).astype(np.uint8)
     after, done = scans.clean_scan(shadow)
     assert done["backgroundFlattened"]
     margin = after[60:200]                       # above the text: bare paper, white from side to side

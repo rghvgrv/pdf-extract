@@ -37,6 +37,13 @@ CONTINUED_RE = re.compile(r"^\(?\s*(?:continued|cont(?:inued|\.|')?(?:\s+(?:on|t
                           r"continua|continuación|vervolg)\s*\)?[.:]*\s*$", re.I)
 
 
+# "... (continued)" in a caption or heading, in the languages of CONTINUED_RE and a few more
+_CONT = (r"cont(?:inued|'d|d|\.)|fortsetzung|forts\.|suite|continua(?:tion|ción|cion|ção|zione)?|cont\.|segue|seguito|"
+         r"vervolg|продолжение|ciąg dalszy|devamı|续表?|續表?|続き")
+CONTINUATION_RE = re.compile(rf"\(\s*(?:{_CONT})[^()]{{0,20}}\)|[-–—:,]\s*(?:{_CONT})\W*$|\bcont(?:inued|'d|d|\.)\W*$|"
+                             rf"^(?!suite\s+\d)(?:{_CONT})(?:\s+\S+){{0,3}}$|(?:续表|續表|続き)", re.I)
+
+
 # ----------------------------------------------------------------------
 # Drawn lines: borders, rules and the edges of shaded areas
 # ----------------------------------------------------------------------

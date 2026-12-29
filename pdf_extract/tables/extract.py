@@ -11,7 +11,7 @@ from pdf_extract.text import fix_spacing, normalize_text, tokenize
 from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
 from pdf_extract.watermarks import region_text
-from pdf_extract.tables.lines import CONTINUED_RE, _components, collect_segments, page_fills
+from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
@@ -61,9 +61,11 @@ def keep_outside(doc, pdf, items, taken, wm):
 
 def text_between(doc, pdf, prev, nxt):
     """The body text below prev (the last table on its page) and above nxt (the first on the
-    next page). Not counted: captions, footnotes, prev's own notes, "Continued" lines, and
-    what is printed on both pages (a repeated title or letterhead, a line in the foot of
-    every page whose amounts differ)."""
+    next page). Not counted: captions, footnotes, prev's own notes, "Continued" lines, what
+    is printed on both pages (a repeated title or letterhead, a line in the foot of every
+    page whose amounts differ), and what a table's page break brings with it in any language:
+    a short label with an amount (carried forward, page total) or a few words ("Please turn
+    over") at the foot of the page, a short label with an amount above the table."""
     def body(t, above):
         """[(text, item)] of the page, and of its part above / below the table."""
         page = pdf[t["page"] - 1].rect
@@ -79,11 +81,23 @@ def text_between(doc, pdf, prev, nxt):
     (on_prev, below), (on_next, above) = body(prev, False), body(nxt, True)
     both = {text for text, _ in on_prev} & {text for text, _ in on_next}
     notes = " ".join(tokenize(" ".join(prev.get("footnotes", []))))
-    return [it.text for text, it in below + above
+    caption = normalize_text(prev.get("caption") or "")
+
+    def page_break_line(text, it, is_below):
+        page = pdf[(prev if is_below else nxt)["page"] - 1].rect
+        if it.label == DocItemLabel.SECTION_HEADER or \
+                (is_below and item_rect(it, doc)[1].y1 < page.y1 - 0.15 * page.height):     # the page goes on empty
+            return False
+        label = AMOUNT_RE.sub("#", text)
+        words = re.findall(r"[^\W\d_]+", label)
+        return len(words) <= 4 and (bool(re.search(r"#\W*(?:[^\W\d_]{1,3}\W*)?$", label))
+                                    or (is_below and len(text) <= 40 and not re.search(r"[.!?。]$", text)))
+    return [it.text for is_below, part in ((True, below), (False, above)) for text, it in part
             if re.search(r"[^\W_]", text) and text not in both
             and it.label not in (DocItemLabel.CAPTION, DocItemLabel.FOOTNOTE)
             and not re.match(r"(?:table|tab\.)\s*\d+", text)            # a caption: continues_on compares it
-            and not CONTINUED_RE.match(text) and not re.search(r"\(cont(?:inued|'d|d|\.)\)?\W*$", text)
+            and not CONTINUED_RE.match(text) and not CONTINUATION_RE.search(text)
+            and text != caption and not page_break_line(text, it, is_below)
             and not (it.label != DocItemLabel.SECTION_HEADER and " ".join(tokenize(text)) in notes)]
 
 

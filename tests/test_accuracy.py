@@ -37,7 +37,8 @@ def test_the_threshold_is_stored():
 @pytest.mark.parametrize("value, text", [
     ("123", "paid on 2026-01-23"), ("123", "total $1,234"), ("123", "total $5,123"), ("123", "on 2026-12-3"),
     ("123", "no. 41234"), ("12.5", "rate 125"), ("125", "rate 12.5"), ("1234", "1,234.56"), ("art", "the party"),
-    ("10, 123", "10 pieces on 2026-01-23")])
+    ("10, 123", "10 pieces on 2026-01-23"), ("12,5", "Menge 125 Stück"), ("99,9 %", "Quote 999 %"),
+    ("1.250,00", "Summe 125000"), ("35", "35,000 pieces")])
 def test_a_part_of_another_value_is_not_found(value, text):
     assert report(["x"], {1: text}, [value])[1] == [False]
 
@@ -47,6 +48,8 @@ def test_a_part_of_another_value_is_not_found(value, text):
     ("-$3,226.40", "(3,226.40)"), ("INV-001", "Invoice INV 001"), ("INV001", "INV-001"), ("35", "35.00"),
     ("12.5%", "12.50 %"), ("2026-01-23", "2026/01/23"), ("2026", "2026-01-23"), ("9876543210", "+91 98765-43210"),
     ("Jane Q. Sample", "jane q sample"), ("100 kg", "100kg"), ("500", "Rs500"), ("北京", "在北京市"),
-    ("4,812.07, 300", "| 300 | 4,812.07 |")])
+    ("4,812.07, 300", "| 300 | 4,812.07 |"), ("1.250,00 €", "Summe 1.250,00 €"), ("1.250,00", "Summe 1250,00"),
+    ("1.250,00", "Total 1 250,00 €"), ("12,5", "12,50 kg"), ("35", "Summe 35,00 €"), ("1'250.00", "CHF 1'250.00"),
+    ("₹1,25,000.00", "कुल 1,25,000.00"), ("31.12.2026", "am 31.12.2026")])
 def test_a_value_written_another_way_is_found(value, text):
     assert report(["x"], {1: text}, [value])[1] == [True]

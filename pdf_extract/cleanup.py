@@ -111,7 +111,11 @@ def fill_empty_pages(doc, pdf, wm, scanned, run):
     return filled
 
 
-AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}\b")
+# 1,250.00  1,25,000.00  1.250,00  1 250,00  1'250.00  500.00  500,00
+AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?|\d{1,3}(?:[.'’ \u00a0\u202f]\d{3})+,\d{2}\b|"
+                       r"\d{1,3}(?:['’ \u00a0\u202f]\d{3})+\.\d{2}\b|\d+[.,]\d{2}\b")
+VERSION_RE = re.compile(r"(?:\b(?:v|ver|version|rev|revision|form|formular|section|edition|ausgabe|stand)\b\.?|§)"
+                        r"[\s:]*\d+(?:[.,]\d+)+", re.I)      # "Rev. 1.20" is not an amount
 
 
 def page_like(items):
@@ -150,8 +154,8 @@ def headers_and_footers(doc, n_pages):
     # without counting pages ("Closing balance 1,234.00" at the foot of each page of a bank
     # statement), or an amount on one page only: that is the page's own text and goes back
     def kept_amount(kind, page_no, item, pages):
-        """Is this the one line of a repeated amount (not a date, "31.12.2026") that stays in the text?"""
-        amount = re.search(rf"(?<![\d.])(?:{AMOUNT_RE.pattern})(?!\.?\d)", item.text)
+        """Is this the one line of a repeated amount (not a date, "31.12.2026", or a version) that stays?"""
+        amount = re.search(rf"(?<![\d.,])(?:{AMOUNT_RE.pattern})(?![.,]?\d)", VERSION_RE.sub("", item.text))
         return amount is not None and page_no == (min if kind == "pageHeaders" else max)(pages)
 
     docling = []

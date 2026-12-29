@@ -76,6 +76,8 @@ def margins(label, text, y):
 @pytest.mark.parametrize("text, y, label, pages", [
     ("Total due: 1,250.00", 810, DocItemLabel.TEXT, [3]), ("Total due: 1,250.00", 810, DocItemLabel.PAGE_FOOTER, [3]),
     ("Amount due 480.00", 30, DocItemLabel.TEXT, [1]), ("Amount due 480.00", 30, DocItemLabel.PAGE_HEADER, [1]),
+    ("Gesamtbetrag 1.250,00 €", 810, DocItemLabel.TEXT, [3]), ("Total à payer 480,00", 810, DocItemLabel.TEXT, [3]),
+    ("Handbook Rev. 1.20", 810, DocItemLabel.TEXT, []),
     ("As of 31.12.2026", 810, DocItemLabel.PAGE_FOOTER, []), ("Acme Ltd, Main Street 12", 810, DocItemLabel.TEXT, [])])
 def test_one_line_of_a_repeated_amount_stays(text, y, label, pages):
     assert margins(label, text, y) == pages

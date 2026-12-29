@@ -92,7 +92,7 @@ flowchart TD
     T3 -. no grid of 2x2 .-> TD[Fall back to Docling's own<br/>TableFormer cells]
     TD --> T10
     T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text;<br/>words outside the table stay as text]
-    T11 --> T12[Merge tables continuing on the next page,<br/>unless there is text between them]
+    T11 --> T12[Merge tables continuing on the next page,<br/>unless there is text between them<br/>(not: continued captions, carried-forward lines)]
     T12 --> T13[CSV + JSON per table,<br/>RAG chunks <= 2000 chars, header repeated]
 ```
 

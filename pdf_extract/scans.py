@@ -102,9 +102,15 @@ def clean_scan(gray):
     paper = cv2.medianBlur(cv2.dilate(small, np.ones((7, 7), np.uint8)), 21)
     spread = float(np.percentile(paper, 95) - np.percentile(paper, 5))
     if spread > SCAN_UNEVEN_BACKGROUND:          # shadows, yellowing, phone photo
-        # far darker than the page = a dark banner, not a shadow: left as it is, or its light text is eaten
+        # a far darker area is a banner when what stands out in it is lighter (light text on a dark
+        # ground): left as it is, or the text is eaten. Dark text on dark paper is a shadow: flattened
         top = np.percentile(paper, 95)
-        paper[paper < SCAN_BANNER_SHARE * top] = top
+        n, areas = cv2.connectedComponents((paper < SCAN_BANNER_SHARE * top).astype(np.uint8))
+        for k in range(1, n):
+            inside = (areas == k).astype(np.float32)
+            around = cv2.GaussianBlur(small * inside, (0, 0), 8) / np.maximum(cv2.GaussianBlur(inside, (0, 0), 8), 1e-3)
+            if np.cbrt(np.mean((small - around)[areas == k] ** 3)) > 5:     # its detail is lighter (skewness)
+                paper[areas == k] = top
         paper = cv2.resize(
             paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
         gray = cv2.normalize(255 - cv2.subtract(paper, gray),

@@ -5,6 +5,7 @@ from pdf_extract.config import SPLIT_ROW_FIRST_COL_FILL
 from pdf_extract.text import normalize_text
 from pdf_extract.tables.output import CONFIDENCE_ORDER
 from pdf_extract.tables.meaning import stacks_values
+from pdf_extract.tables.lines import CONTINUATION_RE
 
 
 def _data_columns(t):
@@ -18,7 +19,7 @@ def continues_on(prev, nxt):
     marker, or columns at the same positions. A table with a caption of its
     own ("Table 9: ..." after "Table 8: ...") is a new table."""
     cap = nxt.get("caption") or ""
-    if cap and not re.search(r"\bcont(?:inued|'d|d|\.)", cap, re.I) \
+    if cap and not (re.search(r"\bcont(?:inued|'d|d|\.)", cap, re.I) or CONTINUATION_RE.search(cap)) \
             and normalize_text(cap) != normalize_text(prev.get("caption") or ""):
         return False
     if nxt["followsId"] is not None and nxt["followsId"] == prev["itemId"]:
@@ -44,7 +45,7 @@ def may_continue(prev, nxt):
     white space, a header cell read as two). Then nxt is read again with
     prev's columns (extract.py) and merged if continues_on agrees."""
     cap = nxt.get("caption") or ""
-    if cap and not re.search(r"\bcont(?:inued|'d|d|\.)", cap, re.I) \
+    if cap and not (re.search(r"\bcont(?:inued|'d|d|\.)", cap, re.I) or CONTINUATION_RE.search(cap)) \
             and normalize_text(cap) != normalize_text(prev.get("caption") or ""):
         return False
     return bool(prev.get("colX")) and prev["layout"]["layout"] == nxt["layout"]["layout"] != "key-value" \

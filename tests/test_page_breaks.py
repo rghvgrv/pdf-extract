@@ -125,3 +125,30 @@ def test_amount_at_the_foot_of_each_page(y, merged):
         d.table([HEAD] + rows, d.rows(n, 500 if n == 1 else 60, [HEAD] + rows))
         d.text(n, y, f"Closing balance {total}")
     assert [len(t["rows"]) for t in d.extract()] == merged
+
+
+@pytest.mark.parametrize("foot, top, merged", [
+    ("", ("Tabelle 2 (Fortsetzung)", T), [16]),
+    ("", ("Fortsetzung Tabelle 2", H), [16]),
+    ("", ("Tableau 2 (suite)", T), [16]),
+    ("", ("Tabla 2 (continuación)", T), [16]),
+    ("Carried forward 1,234.00", ("Brought forward 1,234.00", T), [16]),
+    ("Zwischensumme Seite 1: 1.234,00 €", ("Übertrag 1.234,00 €", T), [16]),
+    ("Sous-total 1 234,00", None, [16]),
+    ("Bitte wenden", None, [16]),
+    ("Vielen Dank für Ihren Auftrag, wir liefern in zehn Tagen.", None, [8, 8]),
+    ("", ("Rechnung 4712", H), [8, 8]),
+    ("", ("Suite 200 Main Street", T), [8, 8]),
+    ("Zwischensumme 1.234,00", ("Rechnung 4712", H), [8, 8]),
+])
+def test_page_break_lines_in_other_languages(foot, top, merged):
+    """What a running table's page break brings with it does not split it; other text does."""
+    d = Both(2)
+    a, b = rows_of("Widget", 8), rows_of("Gadget", 8)
+    d.table([HEAD] + a, d.rows(1, 600, [HEAD] + a))
+    if foot:
+        d.text(1, 740, foot)
+    if top:
+        d.text(2, 60, *top)
+    d.table([HEAD] + b, d.rows(2, 120, [HEAD] + b))
+    assert [len(t["rows"]) for t in d.extract()] == merged
