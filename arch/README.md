@@ -11,7 +11,7 @@
 
 ## In one paragraph
 
-`extract_pdfs.py` (command line) and the `pdf_extract` package form a local, single-process batch pipeline. **Docling** finds the layout (where the text blocks, tables and pictures are, and in which order). **PyMuPDF** gives the PDF's own characters, lines and vector drawings, so every table value and every vector-chart number comes straight from the file, never from OCR or a model. **PaddleOCR** reads scanned pages and pictures. **Ollama** runs two local models, used only where the PDF itself cannot answer: `qwen2.5:7b` for the summary / key facts and `qwen2.5vl:7b` for picture descriptions, raster charts and table layouts the rules are unsure of. Every optional part fails soft: without OCR or Ollama the text, tables and vector charts are the same. Each run ends with a self-check of how much of the PDF reached the output.
+`extract_pdfs.py` (command line) and the `pdf_extract` package form a local, single-process batch pipeline. **Docling** finds the layout (where the text blocks, tables and pictures are, and in which order). **PyMuPDF** gives the PDF's own characters, lines and vector drawings, so every table value and every vector-chart number comes straight from the file, never from OCR or a model. **RapidOCR** (PP-OCRv6 small on PyTorch) reads scanned pages and pictures; **PaddleOCR** takes over for the scripts it is not used for (Cyrillic, Arabic, Korean, Greek, Thai, Indian) and when it is missing. **Ollama** runs two local models, used only where the PDF itself cannot answer: `qwen2.5:7b` for the summary / key facts and `qwen2.5vl:7b` for picture descriptions, raster charts and table layouts the rules are unsure of. Every optional part fails soft: without OCR or Ollama the text, tables and vector charts are the same. Each run ends with a self-check of how much of the PDF reached the output.
 
 ## Components
 
@@ -21,7 +21,7 @@ flowchart LR
     CLI --> DL[Docling<br/>layout, reading order,<br/>TableFormer, picture classifier]
     CLI --> MU[PyMuPDF<br/>chars, fonts, colours,<br/>lines, vector drawings, render]
     CLI --> CV[OpenCV<br/>scan clean-up, QR / barcodes]
-    CLI --> PO[PaddleOCR<br/>scans + picture text]
+    CLI --> PO[RapidOCR, PaddleOCR for other scripts<br/>scans + picture text]
     CLI -. optional .-> OL[Ollama, local<br/>qwen2.5:7b text<br/>qwen2.5vl:7b vision]
     CLI --> OUT[(output/date-time/Doc_name<br/>document.md / .json, tables, charts,<br/>images, table_chunks.jsonl, text_chunks.jsonl)]
     OUT --> RAG[RAG index<br/>outside this project]
@@ -35,8 +35,9 @@ flowchart LR
 | `pdf_extract/config.py` | every tunable value, and the per-run Settings |
 | `pdf_extract/prompts.py` | the prompts sent to the local models |
 | `pdf_extract/pipeline.py` | the seven steps for one PDF |
-| `pdf_extract/models.py` | Docling and PaddleOCR, loaded once |
+| `pdf_extract/models.py` | Docling and the OCR engine, loaded once |
 | `pdf_extract/llm.py` | Ollama calls and their token usage |
+| `pdf_extract/figures.py` | which pictures are figures (caption or picture class): their words are labels, not tables or body text |
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer; a page that fails keeps its original |
 | `pdf_extract/watermarks.py` | text watermarks |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
@@ -56,7 +57,7 @@ Dependencies only point down this list's layers: `config` / `prompts` / `text` a
 | Item | Value |
 |---|---|
 | Process model | one process, PDFs one after another; models loaded once per batch |
-| Network | none at run time (Docling and PaddleOCR download their models on first use; Ollama is `localhost`). The web UI listens on `127.0.0.1`, checks `Host` and refuses changes from other websites |
+| Network | none at run time (Docling, RapidOCR and PaddleOCR download their models on first use; Ollama is `localhost`). The web UI listens on `127.0.0.1`, checks `Host` and refuses changes from other websites |
 | Input | PDF files or folders as arguments; with none, `INPUT_PDF` in `config.py` (one PDF), or `Doc/` when it is `None` |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
 | Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |

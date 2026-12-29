@@ -8,6 +8,7 @@ from docling_core.types.doc import DocItemLabel, TableItem, TextItem
 from pdf_extract.config import (BACKGROUND_MIN_CHILD_CHARS, BACKGROUND_PAGE_COVERAGE, CHART_KINDS, CLASSIFICATION_MIN_CONFIDENCE,
     DUPLICATE_IMAGE_MAX_DIFF, MIN_IMAGE_SIDE_PX, SIGNATURE_RENDER_MIN_PX, SPECIAL_KINDS)
 from pdf_extract.text import fix_chars
+from pdf_extract.figures import is_figure, picture_class
 from pdf_extract.geometry import item_rect, page_of
 from pdf_extract.scans import mean_confidence, ocr_lines
 from pdf_extract.tables.lines import collect_segments
@@ -19,19 +20,6 @@ from pdf_extract.signatures import render_clip, signature_context, visual_lines
 # ======================================================================
 # IMAGES + CHARTS
 # ======================================================================
-
-def picture_class(item):
-    meta = getattr(item, "meta", None)
-    preds = list(getattr(getattr(meta, "classification", None),
-                 "predictions", None) or [])
-    if not preds:
-        for ann in getattr(item, "annotations", None) or []:
-            preds += list(getattr(ann, "predicted_classes", None) or [])
-    if not preds:
-        return None, None
-    best = max(preds, key=lambda p: getattr(p, "confidence", 0) or 0)
-    return str(best.class_name), round(float(best.confidence or 0), 3)
-
 
 def image_fingerprint(image):
     pixels = list(image.convert("L").resize((16, 16)).getdata())
@@ -180,7 +168,7 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
         reason = None
         if is_scan:
             reason = "the scanned page itself (its text is read by the page OCR)"
-        elif kind not in SPECIAL_KINDS and kind not in CHART_KINDS:
+        elif kind not in SPECIAL_KINDS and kind not in CHART_KINDS and not is_figure(item, doc):
             reason = background_reason(item, doc, page not in scanned)
         fingerprint = image_fingerprint(image)
         duplicate_of = None if reason else find_duplicate(fingerprint, seen)
@@ -245,6 +233,15 @@ def process_images(pictures, doc, pdf, scanned, do_ocr, paths, models, settings,
                          and all(w.lower() in words_in or _chart_number(w) is not None for w in t.text.split())]
                 if loose:
                     doc.delete_items(node_items=loose)
+
+        # the words drawn in a chart or diagram are its labels, not lines of the page's text
+        if is_figure(item, doc):
+            captions = {r.cref for r in item.captions}
+            labels = [t for ch in item.children if ch.cref not in captions for t in [ch.resolve(doc)]
+                      if isinstance(t, TextItem) and t.label != DocItemLabel.CAPTION and t.text.strip()]
+            if labels:
+                e["labels"] = [t.text.strip() for t in labels]
+                doc.delete_items(node_items=labels)
 
         # OCR on handwriting only gives noise ("J5R"); the signer comes from the printed lines
         if kind != "signature" and settings.ocr and (ocr := models.ocr(run)) is not None:

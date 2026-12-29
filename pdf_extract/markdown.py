@@ -22,7 +22,9 @@ def image_markdown(e):
         f"**[{what}{' - ' + e['title'] if e['title'] else ''}]** ({e['file']})"]
     if e["description"]:
         parts.append(e["description"])
-    text = "" if e.get("ocrInPdfText") else (e["ocrText"] or e["visibleText"])   # PDF text: in document.md already
+    if e.get("labels"):             # the PDF's own words in the picture, not repeated as OCR
+        parts.append("Text in the image: " + " / ".join(e["labels"]))
+    text = "" if e.get("labels") or e.get("ocrInPdfText") else (e["ocrText"] or e["visibleText"])   # PDF text: in document.md already
     if text:
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         parts.append("Text in the image: " + " / ".join(lines)[:1500])

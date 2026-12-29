@@ -17,12 +17,16 @@ INPUT_FOLDER = HERE / "Doc"
 # Paste the full path between the quotes; keep the r in front (backslashes stay as typed).
 INPUT_PDF = r"D:\PythonProjects\PDF_Extract\Doc\table_structures_test.pdf"
 OUTPUT_ROOT = HERE / "output"
-# PaddleOCR language code: en, de, fr, es, it...
+# OCR language code: en, de, fr, es, it...
 DEFAULT_LANGUAGE = "en"
 # oneDNN (MKL-DNN) CPU acceleration in PaddleOCR. Off: PaddlePaddle 3.x with the new
 # PIR executor fails on it ("ConvertPirAttribute2RuntimeAttribute not support").
 # Slower on CPU but correct; turn on only with a Paddle build where it works.
 PADDLE_ONEDNN = False
+# PP-OCRv6 small, run by RapidOCR on PyTorch, reads Latin-script languages, Chinese and Japanese:
+# 14-18 s a page on CPU, where PaddlePaddle without oneDNN took minutes. Other scripts: PaddleOCR.
+OTHER_SCRIPTS = {"ru", "uk", "be", "bg", "sr", "mk", "mn", "kk", "cyrillic", "ar", "fa", "ur", "ug", "arabic", "korean", "ko",
+                 "el", "th", "hi", "mr", "ne", "sa", "devanagari", "ta", "te", "ka"}
 
 # ---- Ollama models ----
 TEXT_MODEL = "qwen2.5:7b"
@@ -103,6 +107,7 @@ BACKGROUND_MIN_CHILD_CHARS = 300
 CHART_KINDS = {"bar_chart", "stacked_bar_chart", "line_chart", "pie_chart",
                "scatter_plot", "scatter_chart", "box_plot", "heatmap", "other_chart"}
 SPECIAL_KINDS = {"logo", "signature", "stamp", "qr_code", "bar_code"}
+DIAGRAM_KINDS = {"flow_chart", "engineering_drawing", "electrical_diagram", "cad_drawing"}
 
 # ---- Signatures ----
 # A picture (or freehand drawing / ink annotation) is a signature when a

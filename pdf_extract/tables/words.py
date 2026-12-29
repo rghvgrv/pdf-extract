@@ -90,6 +90,8 @@ def table_words(page, box, wm=None, fills=None):
             words.remove(w)
         elif base:
             w.text = f"[{w.text}]"
+            b = base[0].rect            # on the line of the word it is raised beside
+            w.rect = pymupdf.Rect(w.rect.x0, b.y0, w.rect.x1, b.y1)
     return words
 
 

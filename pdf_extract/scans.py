@@ -132,7 +132,7 @@ def clean_scan(gray):
 
 
 def ocr_lines(ocr, image):
-    """[(text, confidence, (x0, y0, x1, y1))] from PaddleOCR (3.x or 2.x).
+    """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR or PaddleOCR (3.x or 2.x).
     image: a file path or a numpy array (greyscale or BGR)."""
     import numpy as np
     if not isinstance(image, str):
@@ -145,7 +145,13 @@ def ocr_lines(ocr, image):
         pts = np.array(poly, dtype=float).reshape(-1, 2)
         return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
 
-    if hasattr(ocr, "predict"):                                          # 3.x
+    if hasattr(ocr, "text_rec"):                                         # RapidOCR
+        # without its turned-line check, which would hide that a page is upside down
+        res = ocr(image, use_cls=False)
+        for text, score, poly in zip(res.txts or (), res.scores or (), res.boxes if res.boxes is not None else ()):
+            if text.strip():
+                lines.append((fix_chars(text), float(score), box(poly)))
+    elif hasattr(ocr, "predict"):                                        # 3.x
         for res in ocr.predict(image):
             data = res if isinstance(res, dict) else getattr(res, "json", None)
             if not isinstance(data, dict):
@@ -174,6 +180,12 @@ def mean_confidence(lines):
     return round(sum(s * len(t) for t, s, _ in lines) / chars, 3) if chars else None
 
 
+def is_vertical(line):
+    """The line's box is upright: text turned by 90 degrees."""
+    text, _, (x0, y0, x1, y1) = line
+    return len(text) > 2 and y1 - y0 > 1.5 * (x1 - x0)
+
+
 def best_rotation(ocr, gray):
     """Quarter turns (0-3, counter-clockwise) that make the page upright,
     judged by how much confident text OCR finds on a small copy."""
@@ -185,7 +197,7 @@ def best_rotation(ocr, gray):
     scores = {}
     for k in range(4):
         lines = ocr_lines(ocr, np.ascontiguousarray(np.rot90(small, k)))
-        scores[k] = sum(s * len(t) for t, s, _ in lines)
+        scores[k] = sum(ln[1] * len(ln[0]) for ln in lines if not is_vertical(ln))
     best = max(scores, key=scores.get)
     return best if best and scores[best] > 1.2 * scores[0] else 0
 
@@ -211,7 +223,8 @@ def clean_page(page, out, ocr, font, run):
         try:
             lines = ocr_lines(ocr, image)
             conf = mean_confidence(lines)
-            if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3:
+            if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3 or \
+                    sum(map(is_vertical, lines)) > 0.5 * len(lines):
                 turns = best_rotation(ocr, image)
                 if turns:                        # sideways / upside-down scan
                     image, done2 = clean_scan(

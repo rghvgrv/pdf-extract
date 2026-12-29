@@ -17,7 +17,7 @@ from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdo
 from pdf_extract.geometry import item_rect, walk
 from pdf_extract.scans import prepare_scans
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
-from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions,
+from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions, formulas_as_text,
                                 headers_and_footers, hyphen_facts, join_split_paragraphs)
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.output import table_chunks, table_to_markdown
@@ -117,6 +117,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                 text = g["text"] if len(g["text"]) <= 60 else g["text"][:60] + "..."
                 run.info(f"watermark '{text}'" + (f" ({g['lines']} lines)" if g["lines"] > 1 else "")
                          + f" on {plural(len(g['pages']), 'page')} ({', '.join(g['signals'])})")
+            formulas = formulas_as_text(doc)
             compounds, restore = hyphen_facts(pdf)
             changed = clean_docling_text(doc, restore)
             furniture, furniture_rects, moved = headers_and_footers(
@@ -289,8 +290,17 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                                       analysis, markdown, set(scanned), settings, picture_md)
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
+            if scanned:
+                quality["toCheck"].append({"what": f"scanned {'page' if len(scanned) == 1 else 'pages'} {page_range(scanned)}",
+                                           "why": "text and tables read by OCR: raised digits lose their place "
+                                                  "(10² is read as 102), check the numbers that matter"})
             quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'"}
                                    for n, text in wm.doubtful]
+            quality["toCheck"] += [{"what": f"chart {i} (page {e['page']})", "why": f"{plural(c['pointsNotRead'], 'point')} "
+                                    "past the end of the numbered axis not in the data"}
+                                   for i, (e, c) in enumerate(charts, 1) if c.get("pointsNotRead")]
+            quality["toCheck"] += [{"what": f"page {n}", "why": f"{plural(k, 'formula')} kept as plain text: "
+                                    "fractions, powers and indices are not marked"} for n, k in sorted(formulas.items())]
             save_json(paths["out"] / "analysis.json", analysis)
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"

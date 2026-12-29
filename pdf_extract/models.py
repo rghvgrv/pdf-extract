@@ -3,7 +3,7 @@ from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
-from pdf_extract.config import IMAGE_SCALE, PADDLE_ONEDNN, PICTURE_CLASSIFICATION
+from pdf_extract.config import IMAGE_SCALE, OTHER_SCRIPTS, PADDLE_ONEDNN, PICTURE_CLASSIFICATION
 from pdf_extract.runlog import log
 
 
@@ -56,7 +56,17 @@ class Models:
         return result
 
     def ocr(self, run):
-        """PaddleOCR (3.x, or 2.x as a fallback), or None if not installed."""
+        """The OCR engine for the language: RapidOCR, else PaddleOCR (3.x, or 2.x as a
+        fallback), or None if neither is installed."""
+        if self._ocr is None and self.ocr_unavailable is None and self.settings.language not in OTHER_SCRIPTS:
+            try:
+                from rapidocr import EngineType, RapidOCR
+                torch = EngineType.TORCH
+                # every line is returned with its score: scans.py leaves out the weak ones and counts them
+                self._ocr = RapidOCR(params={"Global.log_level": "error", "Global.text_score": 0.0,
+                                             "Det.engine_type": torch, "Cls.engine_type": torch, "Rec.engine_type": torch})
+            except Exception as ex:
+                run.warn(f"RapidOCR not available ({ex}) - PaddleOCR is used, which is much slower")
         if self._ocr is None and self.ocr_unavailable is None:
             try:
                 from paddleocr import PaddleOCR

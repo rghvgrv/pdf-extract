@@ -2,7 +2,7 @@
 
 Accurate, local PDF extraction: text, tables, charts, images and a short analysis, written as Markdown, JSON, CSV and RAG-ready chunks.
 
-Built on [Docling](https://github.com/docling-project/docling) (layout and reading order), [PyMuPDF](https://pymupdf.readthedocs.io/) (the PDF's own words, lines and drawings), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (scanned pages and pictures) and [Ollama](https://ollama.com/) (optional local LLMs: `qwen2.5:7b` for analysis, `qwen2.5vl:7b` for pictures). Everything runs on your machine.
+Built on [Docling](https://github.com/docling-project/docling) (layout and reading order), [PyMuPDF](https://pymupdf.readthedocs.io/) (the PDF's own words, lines and drawings), [RapidOCR](https://github.com/RapidAI/RapidOCR) (scanned pages and pictures; [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) for Cyrillic, Arabic, Korean, Greek, Thai and Indian scripts) and [Ollama](https://ollama.com/) (optional local LLMs: `qwen2.5:7b` for analysis, `qwen2.5vl:7b` for pictures). Everything runs on your machine.
 
 **Architecture explainer:** https://rghvgrv.github.io/pdf-extract/ (decisions with why / why not, token budget, verification and evals, known flaws).
 
@@ -20,7 +20,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
   - Bar charts: grouped, stacked and horizontal.
   - Pie charts: shares from slice areas, names from the legend or slice labels, printed values kept.
   - Several charts inside one picture are separated and titled.
-- **Pictures**: saved and classified; PaddleOCR text; description and chart data from the vision model (raster charts); QR / barcodes decoded.
+- **Pictures**: saved and classified; text by OCR (the words of a drawn figure come from the PDF itself and stay with the figure, out of the body text and the tables); description and chart data from the vision model (raster charts); QR / barcodes decoded.
 - **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer, vertical text included. A page that cannot be cleaned keeps its original; that, and a page where much of the OCR was unreadable, is listed under `quality.toCheck`.
 - **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
 - **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
@@ -46,7 +46,7 @@ ollama pull qwen2.5vl:7b
 With pip instead of uv:
 
 ```bash
-pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-headless
+pip install docling pymupdf ollama pandas rapidocr paddleocr paddlepaddle opencv-python-headless
 ```
 
 Docling downloads its models on the first run (internet needed once).
@@ -69,8 +69,8 @@ With no argument, the script reads the one PDF set in `INPUT_PDF` in `pdf_extrac
 | `--no-llm` | no summary / key facts |
 | `--no-vision` | no picture descriptions / raster-chart data |
 | `--table-llm auto\|always\|off` | when the vision model may help decide a table's header / title / wrapped rows |
-| `--no-ocr` | no PaddleOCR on pictures |
-| `--scan-ocr paddle\|docling` | OCR engine for scanned pages |
+| `--no-ocr` | no OCR on pictures |
+| `--scan-ocr paddle\|docling` | scanned pages: `paddle` = cleaned, then our OCR text layer (PP-OCR models, run by RapidOCR or PaddleOCR); `docling` = Docling's OCR |
 | `--no-scan-cleanup` | give scans to Docling as they are |
 | `--docling-ocr auto\|on\|off` | Docling page OCR (auto = only PDFs with scanned pages) |
 | `--fast` | analyse only the first part of long documents |
@@ -168,9 +168,10 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 | `pdf_extract/config.py` | every tunable value, and the per-run Settings |
 | `pdf_extract/prompts.py` | the prompts sent to the local models |
 | `pdf_extract/pipeline.py` | the seven steps for one PDF |
-| `pdf_extract/models.py` | Docling and PaddleOCR, loaded once |
+| `pdf_extract/models.py` | Docling and the OCR engine, loaded once |
 | `pdf_extract/llm.py` | Ollama calls and their token usage |
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
+| `pdf_extract/figures.py` | which pictures are figures: their words are labels, not tables |
 | `pdf_extract/watermarks.py` | text watermarks |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
 | `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract; `form.py` reads form-style tables (payslips) section by section |
@@ -202,11 +203,14 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`. `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 
 - Donut, exploded and 3D charts, gradient / pattern-filled bars and bar charts without a value axis are not read from the drawing; they fall back to the vision model.
 - Raster charts and picture descriptions need Ollama with enough free memory.
-- PaddleOCR runs with oneDNN off (`PADDLE_ONEDNN = False`): PaddlePaddle 3.x fails with it on CPU (`ConvertPirAttribute2RuntimeAttribute not support`). OCR is correct but slower; switch it on only with a Paddle build where it works.
-- Table rules are tuned on the test PDFs above; check the `quality.toCheck` list and the text-kept score for new layouts.
+- Scanned pages are only as good as the OCR: raised digits lose their place (10²⁰ is read as 1020) and a cell with a lone dash can come out empty. Every scanned page is listed in `quality.toCheck`.
+- Formulas are kept as plain text: fractions, powers and indices are not marked. Pages with formulas are listed in `quality.toCheck`.
+- For the scripts RapidOCR is not used for, PaddleOCR runs with oneDNN off (`PADDLE_ONEDNN = False`): PaddlePaddle 3.x fails with it on CPU (`ConvertPirAttribute2RuntimeAttribute not support`). OCR is correct but slower; switch it on only with a Paddle build where it works.
+- Tables whose cells hold several lines with large brackets, and forms such as a tax form, can come out with wrong rows or columns.
+- Table rules are tuned on the test PDFs above and checked on a few others; check the `quality.toCheck` list and the text-kept score for new layouts.

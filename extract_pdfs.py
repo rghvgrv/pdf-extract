@@ -6,7 +6,7 @@ The command line. The work is done by the pdf_extract package (see Code layout).
 For each PDF:
   1. Parse     Scanned pages are cleaned first (300 dpi, straightened, uneven
                lighting and noise removed, turned upright) and read with
-               PaddleOCR into an invisible text layer. Docling then reads the
+               OCR into an invisible text layer. Docling then reads the
                layout, reading order (multi-column pages too), text, tables
                and pictures; its own OCR only fills gaps.
   2. Clean     Fixes the usual extraction errors in Docling's text:
@@ -29,7 +29,7 @@ For each PDF:
                value is PDF text. Doubtful tables are flagged. Tables
                continuing on the next page are merged. CSV + JSON each.
   4. Images    Every picture saved and classified (chart, logo, photo...).
-               PaddleOCR reads its text, the vision model (Qwen2.5-VL)
+               OCR reads its text, the vision model (Qwen2.5-VL)
                describes it, charts come back as data, QR / barcodes decoded.
   5. Markdown  document.md, page by page, image descriptions and chart data
                where the image is.
@@ -72,9 +72,10 @@ Code layout:
     pdf_extract/config.py     every tunable value, and the per-run Settings
     pdf_extract/prompts.py    the prompts sent to the local models
     pdf_extract/pipeline.py   the seven steps for one PDF
-    pdf_extract/models.py     Docling and PaddleOCR, loaded once
+    pdf_extract/models.py     Docling and the OCR engine, loaded once
     pdf_extract/llm.py        Ollama calls and their token usage
     pdf_extract/scans.py      scanned pages: clean-up and OCR text layer
+    pdf_extract/figures.py    which pictures are figures: their words are labels, not tables
     pdf_extract/watermarks.py text watermarks
     pdf_extract/cleanup.py    headers / footers, split paragraphs, hyphens, captions
     pdf_extract/tables/       lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract
@@ -88,7 +89,7 @@ Code layout:
                               PDF metadata and contacts, text helpers, boxes, console output
 
 Install:
-    pip install docling pymupdf ollama pandas paddleocr paddlepaddle opencv-python-headless
+    pip install docling pymupdf ollama pandas rapidocr paddleocr paddlepaddle opencv-python-headless
     ollama pull qwen2.5:7b
     ollama pull qwen2.5vl:7b
 """
@@ -142,12 +143,12 @@ def main(argv=None):
     ap.add_argument("--docling-ocr", choices=["auto", "on", "off"], default=DOCLING_OCR,
                     help="Docling page OCR: auto = only for PDFs with scanned pages")
     ap.add_argument("--scan-ocr", choices=["paddle", "docling"], default="paddle",
-                    help="scanned pages: paddle = cleaned + PaddleOCR text layer (default), "
+                    help="scanned pages: paddle = cleaned + our OCR text layer (default), "
                          "docling = cleaned, then Docling's OCR")
     ap.add_argument("--no-scan-cleanup", action="store_true",
                     help="give scans to Docling as they are")
     ap.add_argument("--no-ocr", action="store_true",
-                    help="no PaddleOCR on pictures")
+                    help="no OCR on pictures")
     ap.add_argument("--no-vision", action="store_true",
                     help="no vision model (no descriptions, no chart data)")
     ap.add_argument("--table-llm", choices=["auto", "always", "off"], default=None,

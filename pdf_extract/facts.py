@@ -12,6 +12,17 @@ from pdf_extract.text import file_sha256, fix_chars, safe_name
 # PDF FACTS (PyMuPDF, on the original file)
 # ======================================================================
 
+def needs_ocr(page, text):
+    """A page with (almost) no text: is there anything on it to read? A blank page has nothing;
+    a page with a few words of its own only when a picture covers most of it, or its text is
+    drawn as outlines."""
+    pictures = page.get_image_info()
+    if not text.strip():
+        return bool(pictures or page.get_drawings())
+    covered = max((abs(pymupdf.Rect(i["bbox"]) & page.rect) for i in pictures), default=0)
+    return covered >= 0.5 * abs(page.rect) or len(page.get_drawings()) >= 100
+
+
 def pdf_date(value):
     m = re.match(r"D?:?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?([Zz]|[+-]\d{2}'?\d{2}'?)?",
                  value or "")
@@ -53,7 +64,7 @@ def pdf_facts(pdf, pdf_path, attachments_dir, run):
         n = page.number + 1
         text = page.get_text()
         facts["pageTexts"][n] = text
-        if len(text.strip()) < TEXT_LAYER_MIN_CHARS:
+        if len(text.strip()) < TEXT_LAYER_MIN_CHARS and needs_ocr(page, text):
             facts["scannedPages"].append(n)
         for link in page.get_links():
             if link.get("uri"):

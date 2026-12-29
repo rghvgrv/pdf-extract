@@ -238,7 +238,7 @@ export default function NewRun() {
           </div>
           <div className="how">
             <div className="kv"><span>Runs on</span><strong>{picked === 4 && on?.vision
-              ? `${setup?.models.vision.name ?? "vision model"} + PaddleOCR`
+              ? `${setup?.models.vision.name ?? "vision model"} + OCR`
               : picked === 6 ? setup?.models.text.name ?? stage.tool : stage.tool}</strong></div>
             {sw ? (
               <>
@@ -302,7 +302,7 @@ export default function NewRun() {
               {[["auto", "when a page is scanned"], ["on", "always"], ["off", "never"]].map(([v, t]) =>
                 <option key={v} value={v}>{t}</option>)}</select></label>
             <label>Scan reader <select value={settings.scan_ocr} onChange={(e) => change("scan_ocr", e.target.value)}>
-              {[["paddle", "PaddleOCR"], ["docling", "built in"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+              {[["paddle", "PP-OCR"], ["docling", "built in"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
             </select></label>
             <label><input type="checkbox" checked={settings.clean_scans}
               onChange={(e) => change("clean_scans", e.target.checked)} /> Straighten and clean scans</label>

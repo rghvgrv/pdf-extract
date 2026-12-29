@@ -152,7 +152,7 @@ export const STAGES = [
     "paragraphs split over columns or pages; fixes hyphens and ligatures.", writes: ["clean paragraphs"] },
   { name: "Tables", tool: "PyMuPDF grid", what: "Builds every table from the PDF's own words and ruling lines: merged " +
     "cells, multi-level headers, tables over several pages. Doubtful tables are flagged.", writes: ["tables/*.csv", "confidence per table"] },
-  { name: "Images + charts", tool: "PaddleOCR · vision model", what: "Vector charts are read from the drawing, exact " +
+  { name: "Images + charts", tool: "OCR · vision model", what: "Vector charts are read from the drawing, exact " +
     "to the axis, and text in pictures is read by OCR. Switched on, the vision model also describes pictures and reads " +
     "charts that are only images.", writes: ["charts/", "images/"] },
   { name: "Markdown", tool: "built in", what: "Writes the text in reading order with tables, captions and footnotes " +

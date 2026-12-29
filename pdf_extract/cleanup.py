@@ -64,6 +64,20 @@ def clean_docling_text(doc, restore):
     return changed
 
 
+def formulas_as_text(doc):
+    """Docling finds formulas but leaves them out of the markdown ("formula-not-decoded"): their
+    PDF characters are put in as plain text. Returns {page: how many}."""
+    pages = {}
+    for item in list(doc.texts):
+        if item.label != DocItemLabel.FORMULA or item.text or not (item.orig or "").strip():
+            continue
+        doc.insert_text(sibling=item, label=DocItemLabel.TEXT, text=fix_chars(item.orig).strip(),
+                        prov=item.prov[0] if item.prov else None)
+        pages[page_of(item)] = pages.get(page_of(item), 0) + 1
+        doc.delete_items(node_items=[item])
+    return pages
+
+
 def fill_empty_pages(doc, pdf, wm, scanned, run):
     """A page with a text layer for which Docling returned nothing in the body
     would be lost: its words go in as text items, in reading order after the
@@ -245,15 +259,20 @@ def column_order(doc):
     done = []
     for page, on in nodes.items():
         width = doc.pages[page].size.width
-        reach, gaps = None, []
+
+        def column_gaps(rects):
+            reach, gaps = None, []
+            for r in sorted(rects, key=lambda r: r.x0):
+                if reach is not None and r.x0 > reach + 4:
+                    gaps.append((r.x0 - reach, (reach + r.x0) / 2))
+                reach = r.x1 if reach is None else max(reach, r.x1)
+            return [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
         # the gap between the columns, from the narrow items that are not headings (a centred
-        # title over both columns crosses it, in a band of its own)
-        for r in sorted((r for _, node, r, _, _ in on if r.width < 0.55 * width and getattr(node, "label", None)
-                         not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)), key=lambda r: r.x0):
-            if reach is not None and r.x0 > reach + 4:
-                gaps.append((r.x0 - reach, (reach + r.x0) / 2))
-            reach = r.x1 if reach is None else max(reach, r.x1)
-        gaps = [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
+        # title over both columns crosses it, in a band of its own); if there is none, from the
+        # paragraphs alone (a paper's authors are centred over both columns too)
+        narrow = [(r, longest) for _, node, r, _, longest in on if r.width < 0.55 * width and
+                  getattr(node, "label", None) not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)]
+        gaps = column_gaps([r for r, _ in narrow]) or column_gaps([r for r, longest in narrow if longest >= 80])
         if not gaps:
             continue
         g = max(gaps)[1]

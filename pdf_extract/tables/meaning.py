@@ -195,6 +195,10 @@ def decide_meaning(grid, fills, hsegs=()):
                    or _label_like(re.sub(rf"\b(?:{period})\b", "", c.text, flags=re.I))
                    for c in rows[r])
 
+    def mostly_names(r):            # one name can hold a number ("params ×10[6]"); none is one
+        return headerish(r) or (len(rows[r]) >= 5 and not any(cell_type(c.text) in ("number", "date") for c in rows[r])
+                                and sum(_label_like(c.text) for c in rows[r]) >= 0.8 * len(rows[r]))
+
     # header rows: spans, then styling, then the cells themselves
     header, how = 0, None
     if title < nr:
@@ -254,7 +258,7 @@ def decide_meaning(grid, fills, hsegs=()):
             r = c.row + c.rowspan - 1
             bottoms[r] = max(bottoms.get(r, 0), c.bbox[3])
         k = sum(1 for r in range(title, nr) if bottoms.get(r, y1) <= rules[0] + 2)
-        if header < k <= 3 and title + k < nr and all(headerish(r) for r in range(title, title + k)) \
+        if header < k <= 3 and title + k < nr and all(mostly_names(r) for r in range(title, title + k)) \
                 and any(cell_type(c.text) in ("number", "date") for r in range(title + k, nr) for c in rows[r]):
             header, how = k, "the rule under it"
     if how:
