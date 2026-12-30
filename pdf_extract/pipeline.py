@@ -11,11 +11,12 @@ import pandas as pd
 import pymupdf
 from docling_core.types.doc import PictureItem, TableItem, TextItem
 
-from pdf_extract.config import CHART_KINDS, NOT_CONTENT_LABELS, OTHER_SCRIPTS, RECOVER_BELOW_RECALL, TEXT_LAYER_MIN_CHARS
+from pdf_extract.config import CHART_KINDS, NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL, TEXT_LAYER_MIN_CHARS
 from pdf_extract.runlog import Run, SEP, log, plural
 from pdf_extract.text import make_unique, page_range, save_json, strip_markdown, word_recall
 from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdown, pdf_facts
-from pdf_extract.geometry import item_rect, walk
+from pdf_extract.figures import is_table_picture
+from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.scans import prepare_scans
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
 from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions, formulas_as_text,
@@ -116,9 +117,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         work_path, scan_report = prepare_scans(src, scanned, paths["out"] / "scans_cleaned.pdf",
                                                models, settings, run)
         do_ocr = settings.docling_ocr == "on" or (
-            settings.docling_ocr == "auto" and bool(scanned)
-            # Docling's OCR does not know these scripts: it would replace our text with nonsense
-            and not (settings.language in OTHER_SCRIPTS and scan_report and all(s.get("ocrLines") for s in scan_report)))
+            settings.docling_ocr == "auto" and bool(scanned))
         run.info(f"Docling OCR {'on' if do_ocr else 'off'}"
                  + (f" ({plural(len(scanned), 'scanned page')})" if scanned else " (every page has text)"))
         try:
@@ -332,6 +331,12 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it"}
                                    for e in entries if e["status"] == "ok" and not e["chart"]
                                    and e["kind"] in CHART_KINDS | {"chart"}]
+            for e, item in zip(entries, pictures):
+                n, r = item_rect(item, doc)
+                if e["status"] == "ok" and is_table_picture(item) and not any(
+                        p["page"] == n and p["bbox"] and overlap_share(p["bbox"], r) >= 0.3 for t in tables for p in t["parts"]):
+                    quality["toCheck"].append({"what": f"{e['file']} (page {n})",
+                                               "why": "a table kept as a picture: its rows and columns were not read"})
             if damaged:
                 quality["toCheck"].append({"what": "damaged file", "why": "it had to be repaired to be read" + (
                     f"; nothing readable on {'page' if len(empty) == 1 else 'pages'} {', '.join(map(str, empty))}" if empty else "")})
@@ -422,7 +427,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                        "vision": settings.vision_model if settings.vision else None,
                        "pictureClassifier": models.classifier_ok,
                        "tableStructure": settings.vision_model if settings.table_llm != "off" else None,
-                       "ocr": None if models.ocr_unavailable else "PaddleOCR"},
+                       "ocr": None if models.ocr_unavailable else "RapidOCR"},
         },
     }
     save_json(paths["out"] / "document.json", result)

@@ -1,6 +1,4 @@
 """Scanned pages: clean the image, OCR it into an invisible text layer."""
-import unicodedata
-
 import pymupdf
 
 from pdf_extract.config import (SCAN_BANNER_SHARE, SCAN_DENOISE, SCAN_DPI, SCAN_DROPPED_SHARE,
@@ -93,6 +91,12 @@ def clean_scan(gray):
     import cv2
     import numpy as np
     done = {}
+    # light text on a dark page: most of it is one dark tone (in a dark photo no tone has that much)
+    tones = np.bincount(gray.ravel(), minlength=256)
+    dark = int(tones.argmax())
+    if dark < 100 and tones[max(0, dark - 12):dark + 13].sum() > 0.6 * gray.size:
+        gray = 255 - gray
+        done["inverted"] = True
     angle = estimate_skew(gray)
     if abs(angle) >= 0.1:
         gray = rotate_image(gray, angle)
@@ -134,11 +138,9 @@ def clean_scan(gray):
 
 
 def ocr_lines(ocr, image):
-    """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR or PaddleOCR (3.x or 2.x).
+    """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR.
     image: a file path or a numpy array (greyscale or BGR)."""
     import numpy as np
-    if hasattr(ocr, "read_lines"):                                            # PaddleOCR, in its own process
-        return ocr.read_lines(image)
     if not isinstance(image, str):
         import cv2
         if image.ndim == 2:
@@ -149,32 +151,11 @@ def ocr_lines(ocr, image):
         pts = np.array(poly, dtype=float).reshape(-1, 2)
         return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
 
-    if hasattr(ocr, "text_rec"):                                         # RapidOCR
-        # without its turned-line check, which would hide that a page is upside down
-        res = ocr(image, use_cls=False)
-        for text, score, poly in zip(res.txts or (), res.scores or (), res.boxes if res.boxes is not None else ()):
-            if text.strip():
-                lines.append((fix_chars(text), float(score), box(poly)))
-    elif hasattr(ocr, "predict"):                                        # 3.x
-        for res in ocr.predict(image):
-            data = res if isinstance(res, dict) else getattr(res, "json", None)
-            if not isinstance(data, dict):
-                continue
-            data = data.get("res", data)
-            polys = data.get("rec_polys")
-            if polys is None or len(polys) == 0:
-                polys = data.get("rec_boxes") if data.get(
-                    "rec_boxes") is not None else []
-            for text, score, poly in zip(data.get("rec_texts") or [], data.get("rec_scores") or [], polys):
-                if str(text).strip():
-                    lines.append(
-                        (fix_chars(str(text)), float(score), box(poly)))
-    else:                                                                # 2.x
-        for page in ocr.ocr(image, cls=True) or []:
-            for poly, (text, score) in page or []:
-                if str(text).strip():
-                    lines.append(
-                        (fix_chars(str(text)), float(score), box(poly)))
+    # without its turned-line check, which would hide that a page is upside down
+    res = ocr(image, use_cls=False)
+    for text, score, poly in zip(res.txts or (), res.scores or (), res.boxes if res.boxes is not None else ()):
+        if text.strip():
+            lines.append((fix_chars(text), float(score), box(poly)))
     return lines
 
 
@@ -206,31 +187,7 @@ def best_rotation(ocr, gray):
     return best if best and scores[best] > 1.2 * scores[0] else 0
 
 
-OTHER_SCRIPT = ("hardly any text could be read: if it is Russian, Arabic, Korean, Hindi or another script, "
-                "run it again with its language (--lang ru, ar, ko, hi...)")
-
-
-def lay_text(page, font, text, r, vertical):
-    """A line of invisible text over the box r. Is there anything to lay?"""
-    # vertical text is laid in turned, bottom to top (the box does not tell which way it runs)
-    thick, long = (r.width, r.height) if vertical else (r.height, r.width)
-    size = max(1.0, thick * 0.8)
-    width = font.text_length(text, fontsize=size)
-    if width <= 0:
-        return False
-    origin = pymupdf.Point(r.x1 if vertical else r.x0, r.y1) - \
-        (pymupdf.Point(thick * 0.2, 0) if vertical else pymupdf.Point(0, thick * 0.2))
-    stretch = pymupdf.Matrix(1, long / width) if vertical else pymupdf.Matrix(long / width, 1)
-    if vertical or all(font.has_glyph(ord(c)) for c in text if not c.isspace()):
-        page.insert_font(fontname="ocrtext", fontbuffer=font.buffer)
-        page.insert_text(origin, text, fontsize=size, fontname="ocrtext", render_mode=3,
-                         rotate=90 if vertical else 0, morph=(origin, stretch))
-    else:                       # letters the font does not have (Arabic, Hindi, Thai...): a writer takes them from others
-        writer = pymupdf.TextWriter(page.rect)
-        writer.append(origin, text, font=font, fontsize=size,
-                      right_to_left=any(unicodedata.bidirectional(c) in ("R", "AL") for c in text))
-        writer.write_text(page, render_mode=3, morph=(origin, stretch))
-    return True
+HARDLY_READ = "hardly any text could be read"
 
 
 def clean_page(page, out, ocr, font, run):
@@ -273,13 +230,14 @@ def clean_page(page, out, ocr, font, run):
     new.insert_image(new.rect, stream=cv2.imencode(
         ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
     if lines:
+        new.insert_font(fontname="F0", fontbuffer=font.buffer)
         sx, sy = w / image.shape[1], h / image.shape[0]
         kept, dropped, unread = 0, [], 0
         for i, (text, score, (x0, y0, x1, y1)) in enumerate(lines):
             r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
             vertical = r.height > 1.5 * r.width and len(text) > 2
             if vertical and score < SCAN_LOW_CONFIDENCE:
-                # PaddleOCR reads text running bottom to top upside down: once more, turned the other way
+                # OCR reads text running bottom to top upside down: once more, turned the other way
                 crop = image[max(0, int(y0)):max(0, int(y1) + 1), max(0, int(x0)):max(0, int(x1) + 1)]
                 try:
                     again = ocr_lines(ocr, np.ascontiguousarray(np.rot90(crop, -1))) if crop.size else []
@@ -295,7 +253,18 @@ def clean_page(page, out, ocr, font, run):
             if score < SCAN_MIN_LINE_CONFIDENCE:
                 dropped.append(text)
                 continue
-            kept += lay_text(new, font, text, r, vertical)
+            # vertical text is laid in turned, bottom to top (the box does not tell which way it runs)
+            thick, long = (r.width, r.height) if vertical else (r.height, r.width)
+            size = max(1.0, thick * 0.8)
+            width = font.text_length(text, fontsize=size)
+            if width <= 0:
+                continue
+            origin = pymupdf.Point(r.x1 if vertical else r.x0, r.y1) - \
+                (pymupdf.Point(thick * 0.2, 0) if vertical else pymupdf.Point(0, thick * 0.2))
+            stretch = pymupdf.Matrix(1, long / width) if vertical else pymupdf.Matrix(long / width, 1)
+            new.insert_text(origin, text, fontsize=size, fontname="F0", render_mode=3,
+                            rotate=90 if vertical else 0, morph=(origin, stretch))
+            kept += 1
         low = sum(1 for _, s, _ in lines if s < SCAN_LOW_CONFIDENCE)
         entry.update(ocrLines=len(lines), ocrLinesKept=kept, lowConfidenceLines=low, droppedLines=len(dropped),
                      ocrConfidence=mean_confidence(lines))
@@ -303,24 +272,24 @@ def clean_page(page, out, ocr, font, run):
         if share >= SCAN_DROPPED_SHARE:
             entry["toCheck"] = [f"{plural(len(dropped), 'unreadable OCR line')} left out "
                                 f"({share:.0%} of the text read)"]
-        # letters the OCR does not know come out as dots and blanks, with a high score: far fewer
-        # letters than the boxes have room for
+        # letters the OCR does not know (handwriting, another script) come out as dots and blanks, with a
+        # high score: far fewer letters than the boxes have room for
         level = [(t, x1 - x0, y1 - y0) for t, _, (x0, y0, x1, y1) in lines if x1 - x0 > 5 * (y1 - y0)]
         room = sum(w / h for _, w, h in level)
-        if not hasattr(ocr, "read_lines") and room and sum(c.isalnum() for t, _, _ in level for c in t) < 0.5 * room:
-            entry.setdefault("toCheck", []).append(OTHER_SCRIPT)
+        if room and sum(c.isalnum() for t, _, _ in level for c in t) < 0.5 * room:
+            entry.setdefault("toCheck", []).append(HARDLY_READ)
         if unread:
             entry.setdefault("toCheck", []).append(f"{plural(unread, 'line')} of vertical text not read reliably")
     else:
         entry.update(ocrLines=0, ocrConfidence=None)
-        if ocr is not None and not hasattr(ocr, "read_lines") and (np.asarray(image) < 128).mean() > 0.001:
-            entry["toCheck"] = [OTHER_SCRIPT]
+        if ocr is not None and (np.asarray(image) < 128).mean() > 0.001:
+            entry["toCheck"] = [HARDLY_READ]
     return entry
 
 
 def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
     """A copy of the PDF in which every scanned page is cleaned and carries an
-    invisible PaddleOCR text layer (like OCRmyPDF). Docling reads that layer
+    invisible OCR text layer (like OCRmyPDF). Docling reads that layer
     as text; its own OCR only fills gaps. Returns (path, report per page)."""
     if not scanned or not settings.clean_scans:
         return pdf_path, []

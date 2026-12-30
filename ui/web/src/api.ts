@@ -4,7 +4,6 @@ export type Status = "queued" | "running" | "cancelling" | "cancelled" | "done" 
 export const TERMINAL: Status[] = ["done", "failed", "cancelled"];
 
 export interface Settings {
-  language: string;
   docling_ocr: string;
   scan_ocr: string;
   clean_scans: boolean;

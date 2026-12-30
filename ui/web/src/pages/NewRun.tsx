@@ -295,8 +295,6 @@ export default function NewRun() {
         <summary>More options</summary>
         {settings && (
           <div className="fields">
-            <label>Language of the text <input value={settings.language} size={4} aria-label="Language"
-              onChange={(e) => change("language", e.target.value.trim().toLowerCase())} /></label>
             <label>Read text in scanned pages <select value={settings.docling_ocr}
               onChange={(e) => change("docling_ocr", e.target.value)}>
               {[["auto", "when a page is scanned"], ["on", "always"], ["off", "never"]].map(([v, t]) =>

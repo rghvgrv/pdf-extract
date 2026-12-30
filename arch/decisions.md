@@ -36,7 +36,7 @@ flowchart TD
     Q5 --> O1[RapidOCR: PP-OCRv6 small on PyTorch,<br/>14-18 s a page on CPU, Apache-2.0]
     Q5 -.-> O2[Tesseract: needs a system install,<br/>weaker on noisy scans and tables]
     Q5 -.-> O3[EasyOCR / docTR: slower or less accurate]
-    Q5 -.-> O4[PaddleOCR: minutes a page on CPU without oneDNN;<br/>kept for other scripts and as the fallback]
+    Q5 -.-> O4[PaddleOCR: minutes a page on CPU without oneDNN]
 
     O1 --> Q6{Language understanding<br/>where the PDF can't answer?}
     Q6 --> LL1[Ollama: one-line install on Windows / macOS / Linux,<br/>model pulls, JSON mode, local HTTP API]
@@ -79,7 +79,7 @@ Solid arrows: chosen. Dotted arrows: considered and rejected.
 | Option | Accuracy on real scans | Install | Languages | Verdict |
 |---|---|---|---|---|
 | **RapidOCR 3 (PP-OCRv6 small, PyTorch)** | high: all 90 decimals right on the two scanned test pages | pip, already there with Docling | Latin script, Chinese, Japanese | **chosen**: 14-18 s a page on a laptop CPU |
-| PaddleOCR 3 | high | pip | 80+ | for the other scripts, and the fallback: over 10 minutes for one scanned page without oneDNN |
+| PaddleOCR 3 | high | pip | 80+ | over 10 minutes for one scanned page without oneDNN |
 | Tesseract 5 | medium | system binary | 100+ | weaker on noisy pages |
 | EasyOCR | medium | pip, PyTorch | 80+ | slower |
 | docTR | high | pip, PyTorch / TF | Latin mostly | languages |
@@ -99,7 +99,7 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 
 | Need | Chosen | Why not the others |
 |---|---|---|
-| Scan clean-up, QR / barcodes | OpenCV (headless) | already a dependency of Docling / Paddle; scikit-image has no barcode reader |
+| Scan clean-up, QR / barcodes | OpenCV (headless) | already a dependency of Docling; scikit-image has no barcode reader |
 | CSV / data frames | pandas | already a dependency of Docling |
 | Packaging | uv + `uv.lock` | exact, reproducible installs in seconds; pip has no lock file, Poetry is slower |
 | Code layout | a thin command line (`extract_pdfs.py`) over the `pdf_extract` package, one module per step / concern, settings and prompts in their own files | one 5,000-line file was hard to read and review; a package per step keeps each part small and testable, with no framework or plugin layer |
@@ -121,14 +121,14 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **White areas do not join charts** | Two charts drawn side by side on white boxes were read as one, with each other's legend names | Parts of one chart that do not touch are joined only when none of them reads as a chart of its own |
 | **Formulas kept as plain text, and listed** | Docling leaves `formula-not-decoded` in their place; lost text is worse than flat text | Fractions, powers and indices are not marked |
 | **Every scanned page is listed to check** | OCR confidence does not show a lost power: 10²⁰ is read as 1020 with a high score | Each scanned PDF has at least one entry in `toCheck` |
-| **PaddleOCR in its own process, with the small detection model** | With its default detection model one Arabic page took 10.3 GB and ended the whole batch with an access violation; now 3.3 GB, and if it ends anyway only that page goes without our OCR | A second Python process; the small model may miss faint lines the big one finds |
+| **English only: one OCR engine, no language option** | The documents are English. Other scripts needed PaddleOCR next to RapidOCR (a second engine, up to 10.3 GB for one page, a process of its own) and a language given for every run | Scans in Cyrillic, Arabic, Korean and other scripts are not read; where hardly any text comes out, the page is listed to check |
 | **A page whose font has no letter map is read by OCR** | Its text layer is nonsense (`6WDWHPHQW` for `Statement`) and was passed on as good text, tables included | OCR accuracy instead of exact text on those pages; only noticed when control or private characters come out |
 | **Chart values from the vision model are always to check; the same values for every series are refused** | In a live run the model gave six different curves the same four values and did not call them estimates | A real chart with identical series, as a picture, loses its data |
 | **A model cannot shorten a header the PDF draws** | In a live run with `--table-llm always` it answered 1 header row where the rule under the header shows 2; half the column names became a data row | The rules' count stands even where the drawing misleads |
-| **Our OCR text alone for scripts Docling's OCR does not know** | It replaced a rightly read Russian page with nonsense | No second OCR to fill gaps on those pages |
+| **A scanned table Docling takes for a picture is read from the OCR words** | On two of twelve test scans the second table came out as loose lines, with no warning, though the picture classifier called it a table | Only where three or more columns line up; a table that stays a picture is listed to check |
+| **A dark page with light text is turned over before OCR** | The shadow clean-up left smudges on it and the table was lost | Its cleaned copy is dark on light; only when one dark tone fills more than 60 % of the page |
 | **Pages set sideways are turned before anything else** | A wide table printed sideways came out with rows and columns swapped | Only when 90 % of the page's text runs that way |
 | **A damaged file is drawn anew, only when Docling refuses it** | Docling gives up on a cut-off file; most of its pages can still be read. A file Docling does read lost text in a repaired copy | Links and form fields of such a file are lost |
-| **PaddleOCR with oneDNN off** (`PADDLE_ONEDNN = False`) | PaddlePaddle 3.x's new executor fails with oneDNN on CPU (`ConvertPirAttribute2RuntimeAttribute not support`) | Slower OCR on CPU; turn on with a Paddle build where it works |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 
 ## Docling only: MinerU removed
@@ -137,4 +137,4 @@ MinerU 4.4.6 ran for a while as an optional second engine in the local UI, with 
 
 ## Licence note
 
-PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), RapidOCR and PaddleOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction.
+PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), RapidOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction.

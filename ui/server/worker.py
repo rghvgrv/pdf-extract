@@ -38,7 +38,7 @@ def worker_main(jobs_in, out, cancel_target, low_memory, ollama_host, heartbeat_
 
     threading.Thread(target=beat, daemon=True).start()
     out.put({"type": "worker_ready", "pid": os.getpid(), "rss": me.memory_info().rss})
-    models, language, served = None, None, 0
+    models, served = None, 0
     names = {f.name for f in fields(Settings)}
     while True:
         job = jobs_in.get()
@@ -62,8 +62,7 @@ def worker_main(jobs_in, out, cancel_target, low_memory, ollama_host, heartbeat_
         reply = {"job_id": job_id}
         try:
             settings = Settings(**{k: v for k, v in job["settings"].items() if k in names})
-            if models is None or language != settings.language:
-                models, language = Models(settings), settings.language
+            models = models or Models()
             run_dir = Path(job["run_dir"])
             run_dir.mkdir(parents=True, exist_ok=True)
             summary = process_pdf(Path(job["pdf"]), run_dir, settings, models,

@@ -19,6 +19,12 @@ def picture_class(item):
     return str(best.class_name), round(float(best.confidence or 0), 3)
 
 
+def is_table_picture(item):
+    """A picture the classifier is sure is a table."""
+    kind, confidence = picture_class(item)
+    return kind == "table" and confidence >= CLASSIFICATION_MIN_CONFIDENCE
+
+
 def is_figure(item, doc):
     """A picture with a figure caption, or one the classifier is sure is a chart or diagram."""
     try:

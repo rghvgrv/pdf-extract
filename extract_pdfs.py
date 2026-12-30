@@ -60,7 +60,6 @@ Usage:
     python extract_pdfs.py                       # INPUT_PDF in pdf_extract/config.py (None: every PDF in ./Doc)
     python extract_pdfs.py report.pdf             # one file
     python extract_pdfs.py D:\\docs -r             # a folder and its sub-folders
-    python extract_pdfs.py scan.pdf --lang de     # German (OCR language)
     python extract_pdfs.py a.pdf --no-vision      # no image descriptions / chart data
     python extract_pdfs.py a.pdf --no-llm         # no summary / key facts
     python extract_pdfs.py scan.pdf --scan-ocr docling   # Docling's OCR for scans
@@ -75,7 +74,6 @@ Code layout:
     pdf_extract/models.py     Docling and the OCR engine, loaded once
     pdf_extract/llm.py        Ollama calls and their token usage
     pdf_extract/scans.py      scanned pages: clean-up and OCR text layer
-    pdf_extract/paddle_ocr.py PaddleOCR in a process of its own
     pdf_extract/figures.py    which pictures are figures: their words are labels, not tables
     pdf_extract/watermarks.py text watermarks
     pdf_extract/cleanup.py    headers / footers, split paragraphs, hyphens, captions
@@ -90,7 +88,7 @@ Code layout:
                               PDF metadata and contacts, text helpers, boxes, console output
 
 Install:
-    pip install docling pymupdf ollama pandas rapidocr paddleocr paddlepaddle opencv-python-headless
+    pip install docling pymupdf ollama pandas rapidocr opencv-python-headless
     ollama pull qwen2.5:7b
     ollama pull qwen2.5vl:7b
 """
@@ -99,7 +97,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from pdf_extract.config import (DEFAULT_LANGUAGE, DOCLING_OCR, INPUT_FOLDER, INPUT_PDF, OUTPUT_ROOT, Settings,
+from pdf_extract.config import (DOCLING_OCR, INPUT_FOLDER, INPUT_PDF, OUTPUT_ROOT, Settings,
     TABLE_LLM)
 from pdf_extract.runlog import BANNER, log, plural
 from pdf_extract.models import Models
@@ -139,8 +137,6 @@ def main(argv=None):
                     help=f"PDF files and/or folders (default: {INPUT_PDF or INPUT_FOLDER})")
     ap.add_argument("-r", "--recursive", action="store_true",
                     help="also search sub-folders")
-    ap.add_argument("--lang", default=DEFAULT_LANGUAGE,
-                    help="OCR language code, e.g. en, de, fr")
     ap.add_argument("--docling-ocr", choices=["auto", "on", "off"], default=DOCLING_OCR,
                     help="Docling page OCR: auto = only for PDFs with scanned pages")
     ap.add_argument("--scan-ocr", choices=["paddle", "docling"], default="paddle",
@@ -161,7 +157,7 @@ def main(argv=None):
                     help="analyse the first part of long documents only")
     args = ap.parse_args(argv)
 
-    settings = Settings(language=args.lang.lower(), docling_ocr=args.docling_ocr,
+    settings = Settings(docling_ocr=args.docling_ocr,
                         scan_ocr=args.scan_ocr, clean_scans=not args.no_scan_cleanup,
                         ocr=not args.no_ocr, vision=not args.no_vision,
                         llm=not args.no_llm, full_analysis=not args.fast,
@@ -176,7 +172,7 @@ def main(argv=None):
 
     run_dir = OUTPUT_ROOT / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     run_dir.mkdir(parents=True, exist_ok=True)
-    models = Models(settings)
+    models = Models()
     log(f"Found {plural(len(pdfs), 'PDF')}. Output: {run_dir}")
 
     results, seen = [], {}

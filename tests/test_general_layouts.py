@@ -1,21 +1,21 @@
 """Layouts the three test PDFs do not have: tables with few rules, figures beside text, scans turned
 round. Each page is made here; no model is loaded."""
 import math
-import unicodedata
 
 import numpy as np
 import pymupdf
 import pytest
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
 
-from pdf_extract import paddle_ocr
 from pdf_extract.charts import chart_table, vector_charts
 from pdf_extract.cleanup import column_order, formulas_as_text
-from pdf_extract.config import OTHER_SCRIPTS
+from pdf_extract.config import Settings
 from pdf_extract.facts import needs_ocr, no_letter_map
 from pdf_extract.pipeline import repaired_copy, sideways
 from pdf_extract.rebuild import _fit
-from pdf_extract.scans import best_rotation, clean_page, lay_text, ocr_lines
+from pdf_extract.runlog import Run
+from pdf_extract.scans import best_rotation, clean_page, ocr_lines
+from pdf_extract.tables.extract import extract_tables
 from pdf_extract.tables.grid import build_grid
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.meaning import check_meaning, decide_meaning
@@ -195,7 +195,6 @@ def test_what_needs_ocr():
 
 class RapidLike:
     """Reads a page as RapidOCR does: turned lines come back in upright boxes, upside-down text with low scores."""
-    text_rec = object()
 
     def __call__(self, image, use_cls=True):
         assert use_cls is False
@@ -307,21 +306,6 @@ def test_dots_of_a_legend_in_the_plot_are_no_points():
     assert c["columns"][1:] == ["Alpha", "Beta"] and [round(float(r[1])) for r in c["rows"]] == [5, 12, 9, 20]
 
 
-def test_scripts_the_layer_font_does_not_have():
-    p = page()
-    font = pymupdf.Font("cjk")
-    text = {"th": "คณะกรรมการ", "ko": "위원회는 연간", "ar": "راجعت اللجنة"}
-    for k, t in enumerate(text.values()):
-        lay_text(p, font, t, pymupdf.Rect(50, 50 + 30 * k, 250, 64 + 30 * k), False)
-    got = unicodedata.normalize("NFKC", p.get_text())
-    assert text["th"] in got and text["ko"] in got and all(w in got for w in text["ar"].split())
-
-
-def test_every_language_code_has_a_paddle_model():
-    ocr = pytest.importorskip("paddleocr").PaddleOCR
-    assert [k for k, v in OTHER_SCRIPTS.items() if not ocr._get_ocr_model_names(None, v, None)[1]] == []
-
-
 def test_a_cut_off_file_keeps_its_readable_pages(tmp_path):
     doc = pymupdf.open()
     for n in range(3):
@@ -332,16 +316,6 @@ def test_a_cut_off_file_keeps_its_readable_pages(tmp_path):
     (tmp_path / "cut.pdf").write_bytes(data[:data.rindex(b"endobj", 0, int(len(data) * .8)) + 7])
     with pymupdf.open(tmp_path / "cut.pdf") as cut, pymupdf.open(repaired_copy(tmp_path / "cut.pdf", tmp_path / "r.pdf")) as out:
         assert [len(p.get_text()) for p in out] == [len(p.get_text()) for p in cut] and "page 1 line 0" in out[0].get_text()
-
-
-def test_paddle_ending_early_is_an_error_not_the_end(monkeypatch):
-    start = paddle_ocr.subprocess.Popen
-    monkeypatch.setattr(paddle_ocr.subprocess, "Popen",
-                        lambda cmd, **kw: start([cmd[0], "-c", "import sys; sys.stdin.buffer.read(1); sys.exit(3)"], **kw))
-    ocr = paddle_ocr.PaddleProcess("ru")
-    for _ in range(2):                          # the next page starts it again
-        with pytest.raises(RuntimeError, match="exit code 3"):
-            ocr_lines(ocr, np.zeros((4, 4), np.uint8))
 
 
 def test_a_font_without_letter_map_is_read_by_ocr():
@@ -369,7 +343,7 @@ def test_a_scan_in_letters_the_ocr_does_not_know_is_flagged():
             m.setattr("pdf_extract.scans.ocr_lines", lambda o, i: [(text, .97, (50, 40, 700, 60))] * 3 if text else [])
             m.setattr("pdf_extract.scans.best_rotation", lambda o, i: 0)
             entry = clean_page(src[0], out, ocr, pymupdf.Font("cjk"), None)
-        assert any("--lang" in w for w in entry.get("toCheck", [])) == flagged, text
+        assert any("hardly any text" in w for w in entry.get("toCheck", [])) == flagged, text
 
 
 def test_a_model_cannot_cut_a_header_the_pdf_draws():
@@ -381,3 +355,20 @@ def test_a_model_cannot_cut_a_header_the_pdf_draws():
     assert rules["headerRows"] == 2 and rules["headerDrawn"], rules
     answer, why = check_meaning({"titleRows": 0, "headerRows": 1, "layout": "grid", "continuationRows": []}, g, rules)
     assert not why and answer["headerRows"] == 2 and "overruled" in answer["corrected"]
+
+
+@pytest.mark.parametrize("kind, found", [("table", 1), ("photograph", 0)])
+def test_a_scanned_table_taken_for_a_picture_is_read(monkeypatch, kind, found):
+    monkeypatch.setattr("pdf_extract.figures.picture_class", lambda item: (kind, .99))
+    p = page()
+    rows = [("Item", "Qty", "Total"), ("Bolt", "12", "3.50"), ("Nut", "40", "1.25"), ("Washer", "7", "0.80")]
+    for k, row in enumerate(rows):
+        for x, text in zip((60, 200, 300), row):
+            put(p, x, 100 + 20 * k, text)
+        for x, text in zip((60, 200, 300), ("Not", "in", "it")):       # aligned words outside the picture stay text
+            put(p, x, 400 + 20 * k, text)
+    doc = docling([(DocItemLabel.TEXT, "Item Qty Total", (55, 90, 330, 104))])
+    doc.add_picture(prov=ProvenanceItem(page_no=1, charspan=(0, 0), bbox=BoundingBox(
+        l=50, t=85, r=340, b=170, coord_origin=CoordOrigin.TOPLEFT)))
+    tables, _ = extract_tables(p.parent, doc, [], {}, None, Run("x"), Settings(llm=False, vision=False, table_llm="off"), {1})
+    assert len(tables) == found and all([t["columns"], *t["rows"]] == [list(r) for r in rows] for t in tables)

@@ -1,12 +1,9 @@
-"""Docling and PaddleOCR, loaded once on first use and shared by every PDF."""
-from importlib.util import find_spec
-
+"""Docling and RapidOCR, loaded once on first use and shared by every PDF."""
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
-from pdf_extract.config import IMAGE_SCALE, OTHER_SCRIPTS, PICTURE_CLASSIFICATION
-from pdf_extract.paddle_ocr import PaddleProcess
+from pdf_extract.config import IMAGE_SCALE, PICTURE_CLASSIFICATION
 from pdf_extract.runlog import log
 
 
@@ -15,8 +12,7 @@ from pdf_extract.runlog import log
 # ======================================================================
 
 class Models:
-    def __init__(self, settings):
-        self.settings = settings
+    def __init__(self):
         self._converters = {}
         self._ocr = None
         self.ocr_unavailable = None
@@ -59,9 +55,8 @@ class Models:
         return result
 
     def ocr(self, run):
-        """The OCR engine for the language: RapidOCR, else PaddleOCR (3.x or 2.x),
-        or None if neither is installed."""
-        if self._ocr is None and self.ocr_unavailable is None and self.settings.language not in OTHER_SCRIPTS:
+        """RapidOCR (PP-OCRv6 small on PyTorch: 14-18 s a scanned page on CPU), or None if it cannot be loaded."""
+        if self._ocr is None and self.ocr_unavailable is None:
             try:
                 from rapidocr import EngineType, RapidOCR
                 torch = EngineType.TORCH
@@ -69,13 +64,6 @@ class Models:
                 self._ocr = RapidOCR(params={"Global.log_level": "error", "Global.text_score": 0.0,
                                              "Det.engine_type": torch, "Cls.engine_type": torch, "Rec.engine_type": torch})
             except Exception as ex:
-                run.warn(f"RapidOCR not available ({ex}) - PaddleOCR is used, which is much slower")
-        if self._ocr is None and self.ocr_unavailable is None:
-            if find_spec("paddleocr") and find_spec("paddle"):
-                self._ocr = PaddleProcess(OTHER_SCRIPTS.get(self.settings.language, self.settings.language))
-            else:
-                self.ocr_unavailable = "not installed"
-            if self.ocr_unavailable:
-                run.warn(f"PaddleOCR not available ({self.ocr_unavailable}) - "
-                         "pip install paddleocr paddlepaddle")
+                self.ocr_unavailable = str(ex)
+                run.warn(f"RapidOCR not available ({ex}) - pip install rapidocr")
         return self._ocr

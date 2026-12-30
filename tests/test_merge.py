@@ -51,7 +51,7 @@ def two_pages(path, repeat_header, margins=True):
 
 @pytest.fixture(scope="module")
 def models():
-    return Models(Settings(**OFF))
+    return Models()
 
 
 @pytest.mark.parametrize("repeat_header", [False, True])

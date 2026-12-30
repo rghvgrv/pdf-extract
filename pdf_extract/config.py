@@ -17,17 +17,6 @@ INPUT_FOLDER = HERE / "Doc"
 # Paste the full path between the quotes; keep the r in front (backslashes stay as typed).
 INPUT_PDF = r"D:\PythonProjects\PDF_Extract\Doc\table_structures_test.pdf"
 OUTPUT_ROOT = HERE / "output"
-# OCR language code: en, de, fr, es, it...
-DEFAULT_LANGUAGE = "en"
-# oneDNN (MKL-DNN) CPU acceleration in PaddleOCR. Off: PaddlePaddle 3.x with the new
-# PIR executor fails on it ("ConvertPirAttribute2RuntimeAttribute not support").
-# Slower on CPU but correct; turn on only with a Paddle build where it works.
-PADDLE_ONEDNN = False
-# PP-OCRv6 small, run by RapidOCR on PyTorch, reads Latin-script languages, Chinese and Japanese:
-# 14-18 s a page on CPU, where PaddlePaddle without oneDNN took minutes. Other scripts: PaddleOCR.
-# Our language code -> PaddleOCR's.
-OTHER_SCRIPTS = {code: code for code in "ru uk be bg mk mn kk ky tg tt ar fa ur ug ps sd korean el th hi mr ne sa ta te ka".split()} | {
-    "ko": "korean", "sr": "rs_cyrillic", "cyrillic": "ru", "arabic": "ar", "devanagari": "hi"}
 
 # ---- Ollama models ----
 TEXT_MODEL = "qwen2.5:7b"
@@ -176,12 +165,11 @@ PUNCT = ".,;:!?()[]{}\"'«»„“”‘’"
 
 @dataclass
 class Settings:
-    language: str = DEFAULT_LANGUAGE
     docling_ocr: str = DOCLING_OCR    # auto / on / off
-    # paddle = clean + PaddleOCR layer; docling = Docling OCR
+    # paddle = clean + our OCR layer (PP-OCR models, run by RapidOCR); docling = Docling OCR
     scan_ocr: str = "paddle"
     clean_scans: bool = True
-    ocr: bool = True                  # PaddleOCR on pictures
+    ocr: bool = True                  # OCR on pictures
     vision: bool = True
     llm: bool = True
     full_analysis: bool = True

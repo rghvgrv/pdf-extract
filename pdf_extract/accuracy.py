@@ -70,7 +70,7 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         spare = (found - words) & (own - Counter(tokenize(strip_markdown((picture_md or {}).get(n, "")))))
         scan = scans.get(n)
         source = "text layer" if n not in scanned else \
-            ("PaddleOCR (cleaned scan)" if scan and scan.get(
+            ("RapidOCR (cleaned scan)" if scan and scan.get(
                 "ocrLines") else "Docling OCR")
         if n in scanned:      # compared with our own OCR text: that would only measure OCR against OCR
             source += " - not measurable: text comes from OCR"

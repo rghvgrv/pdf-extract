@@ -48,7 +48,7 @@ flowchart TD
     P1a --> P2{Page has fewer than<br/>50 characters of text,<br/>and is not blank or a short text page?}
     P2 -- no, digital page --> P5
     P2 -- yes, scanned page --> P3{--scan-ocr}
-    P3 -- paddle, default --> P4[Render 300 dpi -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> RapidOCR<br/>(PaddleOCR for other scripts, in its own process)<br/>-> invisible text layer -> scans_cleaned.pdf]
+    P3 -- paddle, default --> P4[Render 300 dpi -> dark page turned over -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> RapidOCR<br/>-> invisible text layer -> scans_cleaned.pdf]
     P4 -. clean-up fails .-> P4c[Original page kept,<br/>listed in quality.toCheck]
     P4c --> P5
     P3 -- docling --> P4b[Docling page OCR]

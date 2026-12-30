@@ -1,5 +1,7 @@
 """Scanned pages: a bad page does not cost the PDF, nothing read is lost silently, light text on
 dark banners survives the clean-up. The OCR engine is a stand-in, no model is loaded."""
+from types import SimpleNamespace
+
 import numpy as np
 import pymupdf
 import pytest
@@ -15,11 +17,11 @@ class Ocr:
     def __init__(self, lines):
         self.lines = lines
 
-    def predict(self, image):
+    def __call__(self, image, use_cls):
         k = 300 / 72
-        return [{"rec_texts": [t for t, _, _ in self.lines], "rec_scores": [s for _, s, _ in self.lines],
-                 "rec_polys": [[(a * k, b * k), (c * k, b * k), (c * k, d * k), (a * k, d * k)]
-                               for _, _, (a, b, c, d) in self.lines]}]
+        return SimpleNamespace(txts=[t for t, _, _ in self.lines], scores=[s for _, s, _ in self.lines],
+                               boxes=[[(a * k, b * k), (c * k, b * k), (c * k, d * k), (a * k, d * k)]
+                                      for _, _, (a, b, c, d) in self.lines])
 
 
 class Models:
@@ -103,10 +105,10 @@ def test_vertical_text_is_kept(tmp_path):
 def test_vertical_text_read_upside_down(tmp_path):
     """Bottom-to-top text comes back as a doubtful misreading: read again turned, or flagged - never inserted."""
     class Turned(Ocr):
-        def predict(self, image):
+        def __call__(self, image, use_cls):
             if image.shape[0] < 100:                 # the line's own crop, turned upright
-                return [{"rec_texts": [again], "rec_scores": [score], "rec_polys": [[(0, 0), (900, 0), (900, 40)]]}]
-            return super().predict(image)
+                return SimpleNamespace(txts=[again], scores=[score], boxes=[[(0, 0), (900, 0), (900, 40)]])
+            return super().__call__(image, use_cls)
     lines = GOOD + [("efc o", 0.72, (370, 100, 382, 330))]
     for again, score in (("Reference 2024-118", 0.99), ("0 c13", 0.7)):
         models = Models(lines)
@@ -125,10 +127,10 @@ def test_vertical_text_read_upside_down(tmp_path):
 @pytest.mark.parametrize("box", [(370, 100, 382, 330), (405, 100, 417, 200)])      # the second: outside the page
 def test_a_line_that_cannot_be_read_again_does_not_cost_the_page(tmp_path, box):
     class Failing(Ocr):
-        def predict(self, image):
+        def __call__(self, image, use_cls):
             if image.shape[0] < 100:
                 raise RuntimeError("crop too small")
-            return super().predict(image)
+            return super().__call__(image, use_cls)
     lines = GOOD + [("efc o", 0.72, box)]
     models = Models(lines)
     models.engine = Failing(lines)
@@ -157,6 +159,17 @@ def test_light_text_on_a_dark_banner_survives(dark):
             if text.sum() > 100 and ground.sum() > 100:
                 contrast.append(float(np.median(b[text])) - float(np.median(b[ground])))
     assert len(contrast) > 50 and min(contrast) > 0.7 * (255 - dark), min(contrast)
+
+
+def test_a_page_of_light_text_on_dark_is_turned_over():
+    page = pymupdf.open().new_page()
+    for y in range(60, 400, 16):
+        page.insert_text((60, y), "Goods are delivered within thirty days of the order date", fontsize=10)
+    gray, _ = scans.scan_image(page)
+    light, dark = scans.clean_scan(gray), scans.clean_scan(255 - gray)
+    assert dark[1]["inverted"] and "inverted" not in light[1] and np.array_equal(light[0], dark[0])
+    photo = np.tile(np.linspace(0, 160, 800), (600, 1)).astype(np.uint8)        # dark, but of many tones
+    assert "inverted" not in scans.clean_scan(photo)[1]
 
 
 @pytest.mark.parametrize("darkest", [0.65, 0.4])

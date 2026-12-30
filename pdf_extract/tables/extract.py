@@ -11,7 +11,7 @@ from pdf_extract.text import fix_spacing, normalize_text, tokenize
 from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
 from pdf_extract.watermarks import region_text
-from pdf_extract.figures import is_figure
+from pdf_extract.figures import is_figure, is_table_picture
 from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, collect_segments, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
@@ -134,11 +134,14 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
     replaced = {}                       # Docling item id or table id -> its entry in replacements
 
     figures = {}                        # page -> charts and diagrams: their boxes and labels are no tables
+    table_pictures = {}                 # page -> pictures of a table
     for item, _ in walk(doc):
-        if isinstance(item, PictureItem) and is_figure(item, doc):
+        if isinstance(item, PictureItem):
             n, r = item_rect(item, doc)
-            if r is not None:
+            if r is not None and is_figure(item, doc):
                 figures.setdefault(n, []).append(r + (-2, -2, 2, 2))
+            elif r is not None and is_table_picture(item):
+                table_pictures.setdefault(n, []).append(r + (-4, -4, 4, 4))
 
     def ruled_box(comp):
         h, v = comp
@@ -335,16 +338,18 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         pieces.append(t)
 
     for page_no in range(1, len(pdf) + 1):
-        if page_no in scanned:
+        # a scan's words are OCR: only where Docling took a table for a picture
+        if page_no in scanned and page_no not in table_pictures:
             continue
         page = pdf[page_no - 1]
         info = page_info(page_no)
-        for rb, t in fill_in_fields(page, wm, info["fills"], info["segs"]["h"],
-                                    covered.get(page_no, []) + figures.get(page_no, [])):
+        for rb, t in [] if page_no in scanned else fill_in_fields(
+                page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, []) + figures.get(page_no, [])):
             place(t, rb, page_no, "a fill-in form's fields", f"the fill-in fields on page {page_no}")
         for rb in text_tables(page, wm, page_info(page_no)["fills"], covered.get(page_no, []),
                               figures.get(page_no, [])):
-            if any(overlap_share(rb, c) >= 0.3 for c in covered.get(page_no, [])):
+            if any(overlap_share(rb, c) >= 0.3 for c in covered.get(page_no, [])) or \
+                    page_no in scanned and not any(c.contains(rb) for c in table_pictures[page_no]):
                 continue
             try:
                 t = read_table(page, page_no, rb, ctx)
