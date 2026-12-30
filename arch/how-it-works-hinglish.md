@@ -47,23 +47,26 @@ PDF 7 steps se guzarti hai:
 23. [Kis par kitna bharosa karein?](#23-kis-par-kitna-bharosa-karein)
 24. [Kya nahi hota?](#24-kya-nahi-hota)
 25. [Aage kya karna hai?](#25-aage-kya-karna-hai)
-26. [Mushkil shabd, aasaan matlab](#26-mushkil-shabd-aasaan-matlab)
+26. [PDF mein dikkat ho toh?](#26-pdf-mein-dikkat-ho-toh)
+27. [Mushkil shabd, aasaan matlab](#27-mushkil-shabd-aasaan-matlab)
 
 ---
 
 ## 1. Output mein kya milta hai?
 
-Har PDF ka ek folder banta hai:
+Har PDF ka ek folder banta hai, `output/<date-time>/<PDF ka naam>/`:
 
 | File | Kya hai |
 |---|---|
 | `document.md` | Poora text, padhne layak. Yahi main output hai |
-| `document.json` | Sab details aur quality report |
+| `document.json` | Sab details: quality report, emails, links, form fields, signatures, comments |
 | `tables/` | Har table, CSV (Excel mein khulta hai) aur JSON mein |
 | `images/`, `charts/` | Pictures, aur charts ka data |
 | `analysis.json` | AI ki summary, document ka type aur key facts |
 | `text_chunks.jsonl`, `table_chunks.jsonl` | Chhote tukde, taaki PDF se sawaal-jawab (RAG) ho sake |
 | `rebuilt.pdf`, `rebuild.json` | Nikale hue data se dobara bani PDF, aur asli se uska milaan |
+| `scans_cleaned.pdf` | Sirf scan ke liye: saaf kiye hue pages, jinme text search ho sakta hai |
+| `attachments/` | PDF ke andar lagi files |
 
 ## 2. Accuracy kaise check hoti hai?
 
@@ -76,6 +79,7 @@ Har run ke aakhir mein (step 7) program khud check karta hai:
 | **Table** | Structure samajhne mein doubt tha ya nahi | confidence `low` |
 | **Chart** | Number PDF ki drawing se aaye ya andaze se | andaza ho, ya AI ne picture se padha ho |
 | **Key facts** | AI ki likhi value text mein hai ya nahi | nahi mili |
+| **Aur bhi** | Formula, watermark jaisa text, table ki photo, kharab file | mile toh hamesha |
 
 Alag se ek **exam** bhi hai: ek test PDF ki 23 tables ke sahi jawab pehle se likhe hain. Code badalne ke baad output unse milaya jaata hai (`evaluate_extraction.py`).
 
@@ -133,7 +137,7 @@ Digital PDF mein number seedha PDF se aata hai. Isliye galti aam taur par number
 
 - `high` ka matlab "doubt nahi tha" hai, "100 % sahi" nahi.
 - `low` table output se hat-ti nahi. Warning ke saath rehti hai, use PDF se mila kar dekho.
-- `--no-vision` se tables ki AI madad band ho jaati hai (`--table-llm auto` se wapas on hoti hai). `--no-llm` se nahi.
+- `--no-vision` se tables ki AI madad band ho jaati hai (`--table-llm auto` se wapas on hoti hai). `--no-llm` se nahi. Web UI mein yeh madad sirf **Full** mode mein on hoti hai.
 
 ## 7. Kai pages par chalne wali table?
 
@@ -153,6 +157,8 @@ Judne par yeh sab saath chalta hai:
 3 ya zyada pages par bhi yahi hota hai.
 
 ## 8. Scanned page ya photo mein table?
+
+**Program ko kaise pata chalta hai ki page scan hai?** Page par 50 se kam characters ka text ho, aur padhne layak photo ya drawing ho. Khaali page scan nahi maana jaata.
 
 **Poora page scan ho:**
 
@@ -232,7 +238,9 @@ AI ko pichhla call yaad nahi rehta. Har call nayi hoti hai, isliye context hamar
 
 Text, tables aur chunks wahi tareeke se bante hain, bas time zyada lagta hai. Dikkat **summary** mein hai.
 
-Aakhri call mein chhoti summaries ke liye sirf lagbhag 2,100 tokens ki jagah hai. Andaza hai ki usme 20 ke aas-paas summaries aati hain, jabki 600 pages se 50 se 100 ya zyada ban sakti hain. Baaki kat jaati hain. (Code dekh kar lagaya andaza hai, naapa nahi gaya.)
+Aakhri call mein chhoti summaries ke liye sirf lagbhag 2,100 tokens ki jagah hai. Usme 20 ke aas-paas summaries aati hain, jabki 600 pages se lagbhag 50 se 160 banengi, page kitna bhara hai us par. Baaki kat jaati hain, aur iski koi warning nahi aati.
+
+Yeh hisaab chhote test PDFs ke pages se lagaya hai. 600 pages ka PDF abhi tak chala kar nahi dekha gaya.
 
 **Behtar tareeka, abhi bana nahi hai: summary ki summary.**
 
@@ -292,7 +300,7 @@ Docling bhi andar se ek model hai, par woh sirf batata hai ki cheez **kahan** ha
 - **Drawing se bana chart** (vector): bars, lines aur pie ki drawing naap kar numbers nikalte hain. AI nahi chahiye.
 - **Photo wala chart:** AI dekh kar batata hai. Yeh andaza hai, isliye check list mein aata hai.
 - **Picture ka text:** OCR se. QR aur barcode bhi padhe jaate hain.
-- **Description:** AI likhta hai. Bina text wali picture ka description check nahi ho sakta.
+- **Description:** AI likhta hai, aur abhi check nahi hota. [AI score](https://github.com/rghvgrv/pdf-extract/pull/29) aane par uske numbers aur naam check honge. Bina text wali picture tab bhi check nahi ho sakti.
 
 Donut, 3D aur gradient wale charts drawing se nahi padhe jaate.
 
@@ -310,11 +318,11 @@ Donut, 3D aur gradient wale charts drawing se nahi padhe jaate.
 2. **Embed:** har chunk ka matlab numbers mein badalta hai (`rag.embed`).
 3. **Dhoondho:** sawaal se sabse milte-julte 5 chunks chune jaate hain.
 4. **Jawab:** AI sirf un 5 chunks se jawab deta hai aur batata hai kis chunk se liya.
-5. **Check:** jawab ka har number un chunks mein dhoondha jaata hai. Na mile toh batata hai.
+5. **Check:** jawab ka har number un chunks mein dhoondha jaata hai jinka AI ne naam liya. Na mile toh batata hai.
 
 Sabse achha chunk bhi 0.60 se kam mile, toh AI se poocha hi nahi jaata: "The documents do not say."
 
-**Dhyan rahe:** yeh check banaye hue number pakadta hai. Sahi number ka galat matlab nikaala ho, toh nahi pakadta.
+**Dhyan rahe:** yeh check banaye hue number pakadta hai. Sahi number ka galat matlab nikaala ho, toh nahi pakadta. Ek test PDF par 20 sawaalon mein se 15 sahi the, aur 5 galat jawabon mein se kisi par warning nahi aayi. Isliye zaroori jawab PDF mein dekh lo; page number saath mein aata hai.
 
 ## 21. Kaise chalayein?
 
@@ -339,6 +347,16 @@ Sabse achha chunk bhi 0.60 se kam mile, toh AI se poocha hi nahi jaata: "The doc
 | Type aur key facts bhi | `--no-vision` |
 | Bada PDF, sirf mota andaza chahiye | `--fast --no-vision` |
 | Pictures ka description bhi | Bina kisi option ke |
+
+Web UI mein 3 mode hain:
+
+| Mode | Kya milta hai |
+|---|---|
+| **Fast** | Text, tables aur drawing wale charts. AI nahi |
+| **Standard** | Upar wala + summary aur key facts |
+| **Full** | Upar wala + pictures ka description, photo wale charts, table mein doubt par AI |
+
+RAM kam ho toh UI khud halka mode chun sakta hai, aur bata deta hai.
 
 ## 22. Time, RAM aur privacy
 
@@ -365,9 +383,9 @@ Sabse achha chunk bhi 0.60 se kam mile, toh AI se poocha hi nahi jaata: "The doc
 ## 24. Kya nahi hota?
 
 - `.jpg`, `.png`, Word ya Excel file seedhe nahi chalti, sirf PDF.
-- Scan sirf English ke padhe jaate hain. Hindi, Arabic wagairah nahi.
+- Scan mein sirf English par bharosa karein. Cyrillic, Arabic, Korean jaise scans nahi padhe jaate, aur Hindi par test nahi hua.
 - Digital page ke andar table ki photo se rows aur columns nahi bante.
-- Ek baar mein ek hi PDF chalti hai. Yeh kai logon ke liye banaya server nahi hai.
+- Folder de sakte ho, par PDFs ek ke baad ek chalti hain, saath mein nahi. Yeh kai logon ke liye banaya server nahi hai.
 - PyMuPDF ka licence AGPL hai: closed-source product mein daalne se pehle commercial licence chahiye.
 
 ## 25. Aage kya karna hai?
@@ -387,7 +405,18 @@ Yeh kaam abhi baaki hain:
 | Digital page mein table ki photo padhna | Sirf text milta hai |
 | AI score ([PR #29](https://github.com/rghvgrv/pdf-extract/pull/29)) | AI ke likhe numbers, naam aur key facts PDF se milata hai |
 
-## 26. Mushkil shabd, aasaan matlab
+## 26. PDF mein dikkat ho toh?
+
+| Dikkat | Kya hota hai |
+|---|---|
+| Password laga hai | PDF nahi chalti, message aata hai. Password hata kar dobara chalao |
+| File kharab ya adhoori hai | Jitna padha ja sake padha jaata hai, aur check list mein likha aata hai |
+| Page ghooma hua hai | Khud seedha kiya jaata hai |
+| Wahi PDF folder mein do baar hai | Doosri chhod di jaati hai |
+| Folder ki ek PDF fail ho gayi | Baaki chalti rehti hain. Kaunsi fail hui, `batch_summary.json` mein likha hota hai |
+| Ollama band hai ya RAM kam hai | AI wala hissa chhoot jaata hai, text aur tables phir bhi bante hain |
+
+## 27. Mushkil shabd, aasaan matlab
 
 | Shabd | Matlab |
 |---|---|
