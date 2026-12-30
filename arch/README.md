@@ -49,6 +49,7 @@ flowchart LR
 | `pdf_extract/markdown.py` | document.md |
 | `pdf_extract/analysis.py` | summary and key facts with the text model |
 | `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
+| `pdf_extract/ai_score.py` | AI score: numbers, names and key facts of the models looked up in the PDF, no model asked |
 | `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |
 
 Dependencies only point down this list's layers: `config` / `prompts` / `text` at the bottom, `tables/*`, `images`, `charts` in the middle, `pipeline` on top, `extract_pdfs.py` above it. There are no import cycles.
@@ -62,5 +63,5 @@ Dependencies only point down this list's layers: `config` / `prompts` / `text` a
 | Input | PDF files or folders as arguments; with none, `INPUT_PDF` in `config.py` (one PDF), or `Doc/` when it is `None` |
 | Output | `output/<date-time>/` next to the script, one folder per PDF plus `batch_summary.json` |
 | Configuration | `pdf_extract/config.py`, prompts in `pdf_extract/prompts.py`, plus CLI flags |
-| Tests | `test_extract_pdfs.py` (regression), `tests/` (pytest: pipeline, page breaks, text loss, watermarks, scans, accuracy, UI), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`) |
+| Tests | `test_extract_pdfs.py` (regression), `tests/` (pytest: pipeline, page breaks, text loss, watermarks, scans, accuracy, UI), `evaluate_extraction.py` (scores a run against `Doc/table_structures_test.pdf`), `evaluate_answers.py` (20 questions with known answers for `rag/ask.py`) |
 | Time, CPU only | 1 to 3 min per 10 pages without Ollama; the LLM adds 3 to 12 min per document |

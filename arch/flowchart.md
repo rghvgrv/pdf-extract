@@ -10,7 +10,7 @@
 | 4. Images + charts | `images.py`, `charts.py`, `signatures.py`, `llm.py` |
 | 5. Markdown + contacts | `markdown.py`, `facts.py` |
 | 6. Analysis | `analysis.py`, `llm.py`, `prompts.py` |
-| 7. Accuracy | `accuracy.py` |
+| 7. Accuracy | `accuracy.py`, `ai_score.py` |
 
 ## Overall flow
 
@@ -132,5 +132,7 @@ flowchart TD
     A1 --> A2b[1 final call with outline,<br/>part summaries, start of the text]
     A2 --> Q0
     A2b --> Q0[Accuracy: PDF words found in document.md per page,<br/>OCR confidence, table confidence,<br/>key facts found in the text]
+    Q0 -- AI output --> Q2[AI score: numbers and names looked up,<br/>key facts with their label beside the value]
+    Q2 --> Q1
     Q0 --> Q1[quality.toCheck list<br/>in document.json and the console]
 ```
