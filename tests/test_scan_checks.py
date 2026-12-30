@@ -4,9 +4,12 @@ import json
 from types import SimpleNamespace
 
 import pymupdf
-from docling_core.types.doc import DoclingDocument, Size
+import pytest
+from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
+from docling_core.types.doc.document import ImageRef, PictureClassificationClass, PictureClassificationData
+from PIL import Image
 
-from pdf_extract import scans
+from pdf_extract import pipeline, scans
 from pdf_extract.config import Settings
 from pdf_extract.pipeline import process_pdf
 
@@ -47,3 +50,45 @@ def test_failed_scan_and_grey_badge_are_listed(tmp_path, monkeypatch):
     assert ("page 2", "scan clean-up failed, the original page is used") in checks, checks
     assert ("page 1", "faint text that could be a watermark, kept: 'PAID'") in checks, checks
     assert not result["watermarks"] and result["file"]["pageCount"] == 2
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_doubts_about_a_page_reach_its_chunks(tmp_path, monkeypatch, cut):
+    """Formulas, a table and a chart kept as pictures, a possible watermark: each on its page's chunk
+    only. A damaged file: on every chunk."""
+    def lines(n):                               # enough for a chunk of its own
+        return [f"Page {n}, line {i}: the goods named in the order are delivered to the address of the buyer "
+                f"within {n}{i} working days." for i in range(22)]
+
+    class WithPictures(Models):
+        def convert(self, path, do_ocr, run):
+            result = super().convert(path, do_ocr, run)
+            for n in range(1, 6):
+                at = [ProvenanceItem(page_no=n, charspan=(0, 0), bbox=BoundingBox(
+                    l=50, t=t, r=350, b=b, coord_origin=CoordOrigin.TOPLEFT)) for t, b in ((50, 280), (300, 500))]
+                result.document.add_text(label=DocItemLabel.TEXT, text=" ".join(lines(n)), prov=at[0])
+                if kind := {3: "table", 4: "bar_chart"}.get(n):
+                    image = Image.effect_noise((300, 200), 60 * n).convert("RGB")
+                    item = result.document.add_picture(prov=at[1], image=ImageRef.from_pil(image, dpi=72))
+                    item.annotations.append(PictureClassificationData(provenance="test", predicted_classes=[
+                        PictureClassificationClass(class_name=kind, confidence=0.99)]))
+            return result
+    monkeypatch.setattr(pipeline, "formulas_as_text", lambda doc: {2: 1})
+    pdf = pymupdf.open()
+    for n in range(1, 6):
+        page = pdf.new_page()
+        for i, line in enumerate(lines(n)):
+            page.insert_text((50, 60 + 10 * i), line, fontsize=7)
+        if n == 5:
+            page.insert_text((450, 300), "PAID", color=(0.75, 0.75, 0.75))
+    data = pdf.tobytes()
+    (tmp_path / "in.pdf").write_bytes(data[:-300] if cut else data)
+    process_pdf(tmp_path / "in.pdf", tmp_path / "run", Settings(llm=False, vision=False, ocr=False, table_llm="off"),
+                WithPictures())
+    out, = (tmp_path / "run").glob("*/text_chunks.jsonl")
+    chunks = [json.loads(line)["metadata"] for line in open(out, encoding="utf-8")]
+    assert {c["pages"] for c in chunks} == set("12345"), chunks
+    why = {n: " ".join(w for c in chunks if c["pages"] == str(n) for w in c.get("toCheck", [])) for n in range(1, 6)}
+    for n, words in ((2, "kept as plain text"), (3, "a table kept as a picture"), (4, "no data could be read"), (5, "watermark, kept: 'PAID'")):
+        assert [m for m in why if words in why[m]] == [n], why
+    assert [n for n in why if "repaired" in why[n]] == ([1, 2, 3, 4, 5] if cut else []), why

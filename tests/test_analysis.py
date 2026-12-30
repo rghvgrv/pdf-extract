@@ -11,7 +11,7 @@ from pdf_extract.runlog import Run
 @pytest.mark.parametrize("answer, right", [
     ("invoice", "invoice"), ("Tax Invoice", "invoice"), ("Pay Slip", "payslip"), ("Research Paper", "research paper"),
     ("scientific report", "report"), ("Tax form (W-9)", "tax form"), ("Bank statements", "bank statement"),
-    ("Test Document", "other"), ("information", "other"), ("", ""), (None, "")])
+    ("Résumé", "resume"), ("policies", "policy"), ("Pay Slips", "payslip"), ("Test Document", "other"), ("information", "other"), ("", ""), (None, "")])
 def test_document_type_is_from_the_list(answer, right):
     assert analysis.document_type(answer) == right
     assert right in DOCUMENT_TYPES + ("",)

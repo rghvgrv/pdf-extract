@@ -122,7 +122,7 @@ def boxed_fields(page, wm, fills, segs, covered=(), boxes=()):
         return [w for w in words if rect.contains(pymupdf.Point((w.rect.x0 + w.rect.x1) / 2, (w.rect.y0 + w.rect.y1) / 2))]
     held = {id(w) for r in frames for w in within(r)}
     free = [w for w in words if id(w) not in held]
-    fields = []                                     # (Rect of label and box, label, value, words, label's end)
+    fields, labels = [], set()                      # (Rect of label and box, label, value, words, label's end)
     for r in frames:
         above = [w for w in free if r.x0 - 6 <= w.rect.x0 and w.rect.x1 <= r.x1 + 2 and -2 <= r.y0 - w.rect.y1 <= 1.2 * w.size]
         if r.width < 40 or not above:
@@ -134,6 +134,9 @@ def boxed_fields(page, wm, fills, segs, covered=(), boxes=()):
                 or any(0 <= r.x0 - w.rect.x1 <= 2 * w.size and r.y0 < (w.rect.y0 + w.rect.y1) / 2 < r.y1 for w in free):
             continue                                # (the last: a label left of the box is its label)
         rect = pymupdf.Rect(r.x0, min(w.rect.y0 for w in line), r.x1, r.y1)
+        if id(line[0]) in labels:
+            continue                                # a fillable field and the border drawn around it
+        labels.add(id(line[0]))
         if not any(pymupdf.Rect(c).intersects(rect) for c in covered):
             fields.append((rect, label, " ".join(w.text for ln in value for w in ln), line + within(r), line[-1].rect.x1 + size))
     groups = []                                     # fields with no wide gap between them, top to bottom

@@ -186,6 +186,7 @@ def test_many_doubts_about_the_summary_do_not_hide_the_others():
     score, to_check = ai_score(analysis, {1: "Phone: 111"}, [e])
     assert score["checked"] == 27 and len(to_check) == 12
     assert to_check[10]["what"].startswith("key fact") and to_check[11]["what"].startswith("images/")
+    assert to_check[11]["pages"] == [e["page"]]             # the description is in that page's RAG chunk
 
 
 @pytest.mark.parametrize("expected, answer, right", [

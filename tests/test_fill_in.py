@@ -3,8 +3,12 @@ columns gives one Field | Value table per block, a repeated label starting the n
 a line in small print right under a cell ("Email ID: ...") belongs to that cell. A label may
 also stand over a box with its value. The last test runs real Docling."""
 from pathlib import Path
+from types import SimpleNamespace
 
 import pymupdf
+import pytest
+from docling_core.types.doc import BoundingBox, CoordOrigin, DoclingDocument, ProvenanceItem, Size
+from docling_core.types.doc.document import GraphData
 
 from pdf_extract.config import Settings
 from pdf_extract.models import Models
@@ -84,6 +88,29 @@ def test_label_over_its_box_in_two_columns():
     assert boxed_rows(p) == [[list(f) for f in LEFT], [list(f) for f in RIGHT]]
 
 
+@pytest.mark.parametrize("drawn, border, inset", [(True, False, 0), (True, False, 3), (False, True, 0), (True, True, 2)])
+def test_a_fillable_field_with_a_border_is_one_field(drawn, border, inset):
+    """The drawn border and the field itself are two boxes under the same label."""
+    def rows(fields):
+        pdf = pymupdf.open()
+        p = pdf.new_page()
+        for i, (label, value) in enumerate(fields):
+            y = 100 + 48 * i
+            p.insert_text((50, y), label, fontsize=8)
+            box = pymupdf.Rect(50, y + 4, 270, y + 24)
+            if drawn:
+                p.draw_rect(box, width=0.5)
+            w = pymupdf.Widget()
+            w.field_type, w.field_name, w.field_value = pymupdf.PDF_WIDGET_TYPE_TEXT, label, value
+            w.rect = box + (inset, inset, -inset, -inset)
+            if border:
+                w.border_color, w.border_width = (0, 0, 0), 1
+            p.add_widget(w)
+        return boxed_rows(pymupdf.open("pdf", pdf.tobytes())[0])
+    assert rows(LEFT) == [[list(f) for f in LEFT]]
+    assert rows(LEFT[:2]) == []                   # two fields are too few, bordered or not
+
+
 def test_boxes_of_different_widths_are_read_row_by_row():
     p = pymupdf.open().new_page()
     boxed(p, 50, 100, "Street", "4 Elm Road", 490)
@@ -114,6 +141,23 @@ def test_words_no_field_holds_keep_the_boxes_as_text():
         boxed(p, 50, 100 + 60 * i, label, value)
     p.insert_text((50, 138), "Write in capital letters", fontsize=8)     # between two fields, under a box
     assert boxed_rows(p) == []
+
+
+def test_an_item_without_text_over_a_form(tmp_path):
+    """Docling's key-value regions have a place on the page but no text: one over a form once stopped the run."""
+    def convert(path, do_ocr, run):
+        doc = DoclingDocument(name="x")
+        doc.add_page(page_no=1, size=Size(width=595, height=842))
+        doc.add_key_values(graph=GraphData(cells=[], links=[]), prov=ProvenanceItem(page_no=1, charspan=(0, 0), bbox=BoundingBox(
+            l=0, t=0, r=595, b=842, coord_origin=CoordOrigin.TOPLEFT)))
+        return SimpleNamespace(status="SUCCESS", document=doc)
+    pdf = pymupdf.open()
+    p = pdf.new_page()
+    for i, (label, value) in enumerate(LEFT):
+        boxed(p, 50, 100 + 48 * i, label, value)
+    pdf.save(tmp_path / "in.pdf")
+    process_pdf(tmp_path / "in.pdf", tmp_path / "out", Settings(llm=False, vision=False, ocr=False, table_llm="off"),
+                SimpleNamespace(convert=convert, classifier_ok=True, ocr_unavailable=True))
 
 
 def test_both_columns_become_tables(tmp_path):

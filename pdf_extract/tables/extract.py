@@ -299,7 +299,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             elif not isinstance(item, (PictureItem, TableItem)) and rb.contains(
                     pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
                 inside.append(item)
-            elif not isinstance(item, (PictureItem, TableItem)) and r.intersects(rb) and not need - Counter(tokenize(item.text)):
+            elif not isinstance(item, (PictureItem, TableItem)) and r.intersects(rb) and not need - Counter(tokenize(getattr(item, "text", ""))):
                 across.append(item)
         if not inside and picture is None:      # two columns read as one text: its centre is in neither
             inside = across[:1]

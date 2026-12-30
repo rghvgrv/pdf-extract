@@ -1,5 +1,6 @@
 """Document analysis with the text model: type, title, one-sentence summary, key facts."""
 import re
+import unicodedata
 
 from pdf_extract.config import MAX_PROMPT_TOKENS
 from pdf_extract.prompts import ANALYSIS_PROMPT, DOCUMENT_TYPES, SECTION_PROMPT
@@ -57,11 +58,12 @@ def merge_facts(replies):
 def document_type(answer):
     """The model's documentType as one of DOCUMENT_TYPES ("Pay Slip" -> payslip, "Tax Invoice" ->
     invoice): the longest one named in the answer, else "other". Empty stays empty."""
-    words = " ".join(re.findall(r"[a-z]+", str(answer or "").lower()))
+    plain = re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", str(answer or "").lower()))      # résumé
+    words = re.sub(r"ies\b", "y", " ".join(re.findall(r"[a-z]+", plain)))
     if not words:
         return ""
     joined = words.replace(" ", "")
-    named = [t for t in DOCUMENT_TYPES if t.replace(" ", "") == joined or re.search(rf"\b{t}s?\b", words)]
+    named = [t for t in DOCUMENT_TYPES if t.replace(" ", "") in (joined, joined.removesuffix("s")) or re.search(rf"\b{t}s?\b", words)]
     return max(named, key=len, default="other")
 
 

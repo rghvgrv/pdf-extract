@@ -250,7 +250,7 @@ Chunk hataya nahi jaata, kyunki doubtful table sahi bhi ho sakti hai. Uspar **wa
 CHECK THE PDF: excerpt [2], page 12: scanned page: ...
 ```
 
-Nishaan in par lagta hai: jis page ka text kam mila, scanned page, `low` table, aur andaze wala chart.
+Nishaan in par lagta hai: jis page ka text kam mila, scanned page, `low` table, andaze wala chart, formula wala page, table ya chart jo sirf picture reh gaya, watermark jaisa text, aur kharab file ke saare pages.
 
 **Dhyan rahe:**
 
@@ -318,7 +318,7 @@ Donut, 3D aur gradient wale charts drawing se nahi padhe jaate.
 
 Sabse achha chunk bhi 0.60 se kam mile, toh AI se poocha hi nahi jaata: "The documents do not say."
 
-**Dhyan rahe:** yeh check banaye hue number pakadta hai. Sahi number ka galat matlab nikaala ho, toh nahi pakadta. Ek test PDF par 20 sawaalon mein se 15 sahi the, aur 5 galat jawabon mein se kisi par warning nahi aayi (yeh naap `CHECK THE PDF` banne se pehle ka hai). Isliye zaroori jawab PDF mein dekh lo; page number saath mein aata hai.
+**Dhyan rahe:** yeh check banaye hue number pakadta hai. Sahi number ka galat matlab nikaala ho, toh nahi pakadta. Ek test PDF par 20 sawaalon mein se 15 sahi the, aur 5 galat jawabon mein se kisi par warning nahi aayi (`CHECK THE PDF` ke saath bhi: un tables ko program ne sahi padha tha, galti chhote AI model ki thi). Isliye zaroori jawab PDF mein dekh lo; page number saath mein aata hai.
 
 ## 21. Kaise chalayein?
 

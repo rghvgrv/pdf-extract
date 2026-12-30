@@ -204,7 +204,7 @@ def ai_score(analysis, pages_md, entries, properties=""):
             checked, missing = check_claims(e["description"], own_text + "\n" + pages.get(e["page"], ""))
             add("pictures", checked, missing)
             listed += [{"what": f"{e['file']} (page {e['page']})",
-                        "why": f"'{c}' in its description is not in the picture's text or on the page"} for c in missing]
+                        "why": f"'{c}' in its description is not in the picture's text or on the page", "pages": [e["page"]]} for c in missing]
     if not parts:
         return None, []
     checked, right = (sum(p[k] for p in parts.values()) for k in ("checked", "confirmed"))
