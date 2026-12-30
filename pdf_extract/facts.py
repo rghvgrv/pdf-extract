@@ -6,6 +6,7 @@ from collections import Counter
 import pymupdf
 
 from pdf_extract.config import TEXT_LAYER_MIN_CHARS
+from pdf_extract.checkboxes import ticked
 from pdf_extract.text import file_sha256, fix_chars, safe_name
 
 
@@ -84,7 +85,7 @@ def pdf_facts(pdf, pdf_path, attachments_dir, run):
         for w in page.widgets() or []:
             value = w.field_value
             if w.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-                value = value not in (None, "", "Off", False)
+                value = ticked(page, w)
             facts["formFields"].append({"page": n, "name": w.field_name, "label": w.field_label or "",
                                         "type": w.field_type_string, "value": value})
         for annot in page.annots() or []:
@@ -259,10 +260,18 @@ def contact_sources(facts, work_pdf, pages_md, entries):
 
 
 def form_fields_markdown(fields):
+    """One line per field, unticked and empty ones too. Left out: buttons, the options not chosen
+    of a group with one chosen, and empty fields with only an internal name ("form1[0].f1_01[0]")."""
     lines = []
+    chosen = {f["name"] for f in fields if f["value"] is True}
     for f in fields:
-        if f["value"] in (None, "", False):
+        value = f["value"]
+        if isinstance(value, (list, tuple)):          # a list with several choices
+            value = ", ".join(map(str, value))
+        value = "yes" if value is True else "no" if value is False else value or "(empty)"
+        if f["type"] in ("Button", "Signature") and f["value"] in (None, "") \
+                or f["value"] is False and f["name"] in chosen \
+                or f["value"] in (None, "", False) and not f["label"] and "[" in f["name"]:
             continue
-        lines.append(
-            f"- {f['label'] or f['name']}: {'yes' if f['value'] is True else f['value']}")
+        lines.append(f"- {f['label'] or f['name']}: {value}")
     return "\n".join(lines)

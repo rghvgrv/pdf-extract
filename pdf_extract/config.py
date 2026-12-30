@@ -40,7 +40,7 @@ MAX_PROMPT_TOKENS = LLM_CONTEXT_TOKENS - LLM_ANSWER_TOKENS - PROMPT_TEMPLATE_TOK
 
 # ---- Docling ----
 IMAGE_SCALE = 2.0                 # 144 dpi picture crops
-DOCLING_OCR = "auto"              # auto = only for PDFs with scanned pages
+DOCLING_OCR = "auto"              # auto = only when our OCR left gaps in a scanned page
 TEXT_LAYER_MIN_CHARS = 50         # fewer characters on a page = scanned page
 PICTURE_CLASSIFICATION = True
 CLASSIFICATION_MIN_CONFIDENCE = 0.5

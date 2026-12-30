@@ -32,7 +32,7 @@ def ruled_tables(pdf):
     for page in pdf:
         n = page.number + 1
         segs = collect_segments(page)
-        info = {"segs": segs, "fills": page_fills(page),
+        info = {"segs": segs, "boxes": [], "fills": page_fills(page),
                 "ruled": [c for c in _components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]}
         ctx = {"wm": wm, "run": None, "settings": None, "page": lambda _, i=info: i, "llm_down": False}
         boxes = list(pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h), max(x for x, *_ in v),
@@ -143,7 +143,7 @@ def test_embedded_page():
                          ["10.00", "10.56"]], c["rows"]
     assert vector_chart(page, pymupdf.Rect(111, 67, 351, 228)) is None   # Fig. 4 is a raster image
     segs = collect_segments(page)
-    info = {"segs": segs, "fills": page_fills(page), "ruled": []}
+    info = {"segs": segs, "boxes": [], "fills": page_fills(page), "ruled": []}
     ctx = {"wm": None, "run": None, "settings": None, "page": lambda _: info, "llm_down": False}
     t = read_table(page, 1, pymupdf.Rect(40, 280, 440, 375), ctx)
     assert t["columns"][4] == "icorr (A/cm²)" and len(t["columns"]) == 7, t["columns"]
@@ -385,7 +385,7 @@ def test_invoice_lines_not_field_list():
     right(460, "632.0000")
     right(534, "$9.06")
     right(590, "$5,725.92")
-    info = {"segs": collect_segments(page), "fills": page_fills(page), "ruled": []}
+    info = {"segs": collect_segments(page), "boxes": [], "fills": page_fills(page), "ruled": []}
     ask = read_mod.ask_table_meaning
     # the wrong layout, with the wrapped lines right (R3, R5, R7); headerRows 0 is what
     # the prompt asks for with a field list: the rules' header must stand then
@@ -463,7 +463,7 @@ def test_payslip_form():
     from pdf_extract.tables.form import read_form
 
     doc, page, box = payslip_page()
-    info = {"segs": collect_segments(page), "fills": page_fills(page), "ruled": []}
+    info = {"segs": collect_segments(page), "boxes": [], "fills": page_fills(page), "ruled": []}
     ctx = {"wm": None, "run": None, "settings": None, "page": lambda n: info, "llm_down": False}
     t = read_form(page, 1, box, ctx)
     assert t is not None and len(t) == 4, t
@@ -483,7 +483,7 @@ def test_payslip_form():
     with pymupdf.open(PDF) as pdf:
         p = pdf[0]
         segs = collect_segments(p)
-        info2 = {"segs": segs, "fills": page_fills(p)}
+        info2 = {"segs": segs, "boxes": [], "fills": page_fills(p)}
         ctx2 = {"wm": None, "run": None, "settings": None, "page": lambda n: info2, "llm_down": False}
         for h, v in [c for c in _components(segs["h"], segs["v"]) if len(c[0]) >= 2 and len(c[1]) >= 2]:
             rb = pymupdf.Rect(min(x for x, *_ in v), min(y for y, *_ in h), max(x for x, *_ in v), max(y for y, *_ in h))

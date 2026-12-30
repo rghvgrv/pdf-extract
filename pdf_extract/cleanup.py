@@ -7,7 +7,7 @@ from docling_core.types.doc import (BoundingBox, ContentLayer, CoordOrigin, DocI
                                     ProvenanceItem, TableItem, TextItem)
 
 from pdf_extract.config import HEADER_REPEAT_SHARE, JOIN_MIN_CHARS, PAGE_BAND_SHARE, PAGE_NUMBER_RE
-from pdf_extract.text import fix_chars, fix_spacing, normalize_text
+from pdf_extract.text import fix_chars, fix_spacing, normalize_text, tokenize
 from pdf_extract.geometry import item_rect, page_of, walk
 from pdf_extract.tables.words import phrases, table_words, text_lines
 
@@ -229,6 +229,42 @@ def headers_and_footers(doc, n_pages):
     return result, rects, moved
 
 
+def split_over_columns(doc, pdf, scanned):
+    """On a scan Docling can miss a heading and run it into the paragraph beside it, in the other
+    column ("a clearer breakdown of References the travel budget"). Such a text is cut at the white
+    space between its OCR lines. Returns the number of texts cut."""
+    cut = 0
+    for item, _ in list(walk(doc, traverse_pictures=False)):
+        n, r = item_rect(item, doc)
+        if n not in scanned or r is None or not isinstance(item, TextItem) or len(item.prov) != 1 \
+                or re.search("[☐☑☒]|____", item.text):       # (a sentence goes on after its blank)
+            continue
+        parts = []                                  # [rect, texts], left to right
+        for box, text in sorted(((pymupdf.Rect(ln["bbox"]), "".join(s["text"] for s in ln["spans"]))
+                                 for b in pdf[n - 1].get_text("dict", clip=r + (-2, -2, 2, 2))["blocks"]
+                                 for ln in b.get("lines", [])), key=lambda ln: ln[0].x0):
+            if parts and box.x0 <= parts[-1][0].x1 + 10:
+                parts[-1][0] |= box
+                parts[-1][1].append((box.y0, text))
+            else:
+                parts.append([box, [(box.y0, text)]])
+        # one side is running text (not the labels of a form), and no word is lost
+        texts = [" ".join(t.strip() for _, t in sorted(ts)) for _, ts in parts]
+        if len(parts) < 2 or max(len(t) for _, ts in parts for _, t in ts) < 40 \
+                or sorted(tokenize(" ".join(texts))) != sorted(tokenize(item.text)):
+            continue
+        last = item
+        for k, ((box, _), text) in enumerate(zip(parts, texts)):
+            prov = ProvenanceItem(page_no=n, charspan=(0, len(text)), bbox=BoundingBox(
+                l=box.x0, t=box.y0, r=box.x1, b=box.y1, coord_origin=CoordOrigin.TOPLEFT))
+            if k:
+                last = doc.insert_text(sibling=last, label=DocItemLabel.TEXT, text=text, prov=prov, after=True)
+            else:
+                item.text, item.prov = text, [prov]
+        cut += 1
+    return cut
+
+
 def column_order(doc):
     """Docling can read a two-column page down the whole left column, past a heading
     across both columns, then the right one. On a page that has two columns of
@@ -292,18 +328,19 @@ def column_order(doc):
         # with right-column items above and below it, and the right column clear one heading
         # height above and below it (a section break; a paragraph break leaves less space) and
         # starting again within 3 heading heights under it (both columns go on below it)
+        # or the same with an item over both columns next under it: the heading is that item's
         x_left = min(n[2].x0 for n in left)
+        wide = [n for n in on if any(n[2].x0 < x < n[2].x1 for x in (edges[1:-1] if columns else [g]))]
 
         def heads_band(n):
             r = n[2]
             h = r.height
-            below = [m[2].y0 for m in right if m[2].y0 >= r.y1]
+            below = [m[2].y0 for m in right + wide if m[2].y0 >= r.y1]
             return getattr(n[1], "label", None) in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE) \
                 and abs(r.x0 - x_left) <= 3 and below and min(below) - r.y1 <= 3 * h \
                 and any(m[2].y1 <= r.y0 for m in right) \
                 and not any(m[2].y0 < r.y1 + h and m[2].y1 > r.y0 - h for m in right)
-        across = sorted((n for n in on if any(n[2].x0 < x < n[2].x1 for x in (edges[1:-1] if columns else [g]))
-                         or (n in left and heads_band(n))),
+        across = sorted((n for n in on if n in wide or (n in left and heads_band(n))),
                         key=lambda n: n[2].y0)
         left = [n for n in left if n not in across]
         order, top = [], float("-inf")

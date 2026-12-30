@@ -8,7 +8,7 @@ import pytest
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
 
 from pdf_extract.charts import chart_table, vector_charts
-from pdf_extract.cleanup import column_order, formulas_as_text
+from pdf_extract.cleanup import column_order, formulas_as_text, split_over_columns
 from pdf_extract.config import Settings
 from pdf_extract.facts import needs_ocr, no_letter_map
 from pdf_extract.pipeline import repaired_copy, sideways
@@ -20,7 +20,8 @@ from pdf_extract.tables.grid import build_grid
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.meaning import check_meaning, decide_meaning
 from pdf_extract.tables.recover import text_tables
-from pdf_extract.tables.words import table_words
+from pdf_extract.tables.words import TWord, table_words
+from pdf_extract.text import fix_chars
 
 
 def page():
@@ -177,6 +178,59 @@ def test_authors_centred_over_two_columns():
     assert [r.resolve(doc).text.split()[0] for r in doc.body.children] == ["A", "Some", "Abstract", "left", "right"]
 
 
+def test_heading_of_a_part_over_both_columns():
+    """A short heading at the left edge, the text over both columns next under it: it goes with that text."""
+    H, T = DocItemLabel.SECTION_HEADER, DocItemLabel.TEXT
+    doc = docling([(T, "a " * 120, (50, 50, 290, 200)), (T, "b " * 120, (310, 50, 550, 200)),
+                   (H, "Summary", (50, 225, 110, 237)), (T, "wide " * 60, (50, 245, 550, 300)),
+                   (T, "c " * 120, (50, 320, 290, 500)), (T, "d " * 120, (310, 320, 550, 500))])
+    column_order(doc)
+    assert [r.resolve(doc).text.split()[0] for r in doc.body.children] == ["a", "b", "Summary", "wide", "c", "d"]
+
+
+@pytest.mark.parametrize("scanned, texts", [({1}, 2), ((), 1)])
+def test_text_run_over_two_columns_on_a_scan(scanned, texts):
+    """A heading of the next column read into a paragraph is cut out again; a sentence with a blank is not."""
+    p = page()
+    put(p, 50, 100, "Several members asked for a clearer breakdown of")
+    put(p, 310, 103, "References")
+    put(p, 50, 112, "the travel budget.")
+    put(p, 50, 300, "This agreement is made between the owner and")
+    put(p, 310, 300, "the tenant.")
+    T, blank = DocItemLabel.TEXT, "This agreement is made between the owner and ____ the tenant."
+    doc = docling([(T, "Several members asked for a clearer breakdown of References the travel budget.", (50, 90, 370, 115)),
+                   (T, blank, (50, 290, 370, 303))])
+    assert split_over_columns(doc, p.parent, scanned) == texts - 1
+    found = [r.resolve(doc).text for r in doc.body.children]
+    assert found[-1] == blank and len(found) == texts + 1
+    if scanned:
+        assert found[:2] == ["Several members asked for a clearer breakdown of the travel budget.", "References"]
+
+
+def test_a_row_line_close_to_a_word_and_an_underline():
+    """OCR boxes are tall: the line under the header touches their margin. An underline there is no row line."""
+    rows = [["No", "Note", "Fee", "Flag"]] + [[str(i), f"Note {i}", f"{i}.10" if i > 1 else "", "x"] for i in range(1, 9)]
+    words = [TWord(t, pymupdf.Rect(x, 62 + 18 * i, x + 7 * len(t), (78 if i else 80) + 18 * i), 16, False)
+             for i, row in enumerate(rows) for x, t in zip((64, 114, 324, 414), row) if t]
+    segs = {"h": [(60 + 18 * i, 60, 520) for i in range(10)], "v": [(x, 60, 222) for x in (60, 110, 320, 410, 520)]}
+    g = build_grid(pymupdf.Rect(60, 60, 520, 222), words, segs)
+    assert (g.n_rows, [c.text for c in g.cells if c.row == 0]) == (9, rows[0])
+    q = page()
+    for y in (90, 130, 150, 170):
+        q.draw_line((60, y), (400, y))
+    for y, row in ((102, ("Item", "Notes", "Price")), (120, ("", "(on page 3)", "")), (144, ("Bolt", "new", "2.10")), (164, ("Nut", "old", "1.20"))):
+        for x, t in zip((65, 180, 330), row):
+            if t:
+                put(q, x, y, t, 11)
+    q.draw_line((180, 121), (240, 121))
+    assert [r[1] for r in grid_rows(q, (60, 90, 400, 170))][-2:] == ["new", "old"] and len(grid_rows(q, (60, 90, 400, 170))) == 3
+
+
+def test_a_character_without_a_letter_is_dropped():
+    """A symbol font without its letters gives NUL: a CSV file cannot hold it, and it once cost the whole PDF."""
+    assert fix_chars("Bolt\x00 fine\x08\n\tnext") == "Bolt fine\n\tnext"
+
+
 def test_formula_is_kept_as_text():
     doc = docling([(DocItemLabel.TEXT, "Before", (50, 50, 200, 60)), (DocItemLabel.FORMULA, "", (50, 70, 200, 80))])
     doc.texts[1].orig = "y = F(x) + x (1)"
@@ -196,7 +250,7 @@ def test_what_needs_ocr():
 class RapidLike:
     """Reads a page as RapidOCR does: turned lines come back in upright boxes, upside-down text with low scores."""
 
-    def __call__(self, image, use_cls=True):
+    def __call__(self, image, use_cls=True, **switches):
         assert use_cls is False
         h, w = image.shape[:2]
         up = image[:h // 2].mean() < image[h // 2:].mean()              # the dark half is the top
@@ -372,3 +426,13 @@ def test_a_scanned_table_taken_for_a_picture_is_read(monkeypatch, kind, found):
         l=50, t=85, r=340, b=170, coord_origin=CoordOrigin.TOPLEFT)))
     tables, _ = extract_tables(p.parent, doc, [], {}, None, Run("x"), Settings(llm=False, vision=False, table_llm="off"), {1})
     assert len(tables) == found and all([t["columns"], *t["rows"]] == [list(r) for r in rows] for t in tables)
+
+
+def test_a_wide_gap_before_the_last_column():
+    """Its middle is moved off by a long column name: the table's edge once counted as a line in that gap."""
+    p, rows = page(), [["Item", "Notes on page 3", "Price"]] + [["Bolt", "new", f"{i}.10"] for i in range(1, 5)]
+    for i, row in enumerate(rows):
+        p.draw_line((60, 90 + 15 * i), (400, 90 + 15 * i))
+        for x, t in zip((65, 180, 330), row):
+            put(p, x, 101 + 15 * i, t, 11)
+    assert grid_rows(p, (60, 90, 400, 165)) == rows

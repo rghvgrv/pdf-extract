@@ -138,7 +138,7 @@ def main(argv=None):
     ap.add_argument("-r", "--recursive", action="store_true",
                     help="also search sub-folders")
     ap.add_argument("--docling-ocr", choices=["auto", "on", "off"], default=DOCLING_OCR,
-                    help="Docling page OCR: auto = only for PDFs with scanned pages")
+                    help="Docling page OCR: auto = only when a scanned page could not be read in full")
     ap.add_argument("--scan-ocr", choices=["paddle", "docling"], default="paddle",
                     help="scanned pages: paddle = cleaned + our OCR text layer (default), "
                          "docling = cleaned, then Docling's OCR")

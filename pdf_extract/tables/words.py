@@ -14,6 +14,9 @@ from pdf_extract.tables.lines import BOLD_FONT_RE, _centre_in
 # Layer 3: words with position and style
 # ----------------------------------------------------------------------
 
+MARK_RE = re.compile("[☐☑☒]|____")
+
+
 @dataclass
 class TWord:
     text: str
@@ -26,11 +29,12 @@ def _lum(rgb):
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 
 
-def table_words(page, box, wm=None, fills=None):
+def table_words(page, box, wm=None, fills=None, boxes=()):
     """Every word whose centre lies in box: text, position, font size, bold.
     Left out: watermark letters, rotated text, and faint text - text barely
     darker or lighter than what is under it (a slogan or logo text behind the
-    table); white text on a dark header stays."""
+    table); white text on a dark header stays. boxes: the page's checkboxes
+    (check_boxes), each a word of its own: ☑ or ☐."""
     page_no = page.number + 1
     fills = fills or []
 
@@ -92,7 +96,10 @@ def table_words(page, box, wm=None, fills=None):
             w.text = f"[{w.text}]"
             b = base[0].rect            # on the line of the word it is raised beside
             w.rect = pymupdf.Rect(w.rect.x0, b.y0, w.rect.x1, b.y1)
-    return words
+    if boxes:                       # what is typed in a box is its tick
+        words = [w for w in words if not any(_centre_in(w.rect, r) for r, _ in boxes)]
+        words += [TWord(t, r, r.height, False) for r, t in boxes if _centre_in(r, box)]
+    return [w for w in words if w.text]
 
 
 def text_lines(words):
@@ -113,7 +120,9 @@ def text_lines(words):
             p = merged[-1]
             gap = w.rect.x0 - p.rect.x1
             # (a sign set in another font: "−" + "0.9393")
-            if gap < 0.08 * max(p.size, 1) or (p.text in ("−", "-", "+", "±") and w.text[:1].isdigit()
+            if MARK_RE.search(p.text + w.text):         # a checkbox or a blank is a word of its own
+                merged.append(w)
+            elif gap < 0.08 * max(p.size, 1) or (p.text in ("−", "-", "+", "±") and w.text[:1].isdigit()
                                                 and gap < 0.25 * max(p.size, 1)):
                 merged[-1] = TWord(p.text + w.text, p.rect | w.rect, p.size, p.bold and w.bold)
             else:
