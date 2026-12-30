@@ -1,0 +1,411 @@
+# How it works, in simple words
+
+Yeh file aasaan Hinglish mein samjhati hai ki PDF Extract kya karta hai aur kaise. Technical details ke liye [README.md](README.md), [flowchart.md](flowchart.md) aur [llm-usage.md](llm-usage.md) dekhein.
+
+**Ek line mein:** PDF andar jaata hai; text, tables, images aur charts bahar aate hain; aur aakhir mein program khud check karta hai ki kuch chhoota toh nahi.
+
+Socho ek student kitaab dekh kar notes bana raha hai. Kitaab = PDF, notes = hamara output. Phir koi notes ko kitaab se milata hai.
+
+## Pehle badi tasveer
+
+PDF 7 steps se guzarti hai:
+
+| Step | Kya hota hai |
+|---|---|
+| 1. Parse | PDF khulti hai, scanned pages saaf hokar OCR hote hain, page ka layout samjha jaata hai |
+| 2. Clean text | Watermark, header aur footer alag, toote paragraph jodna |
+| 3. Tables | Tables nikaalna |
+| 4. Images aur charts | Pictures save karna, charts ka data nikaalna |
+| 5. Markdown | `document.md` aur chunks banana |
+| 6. Analysis | AI se summary aur key facts (optional) |
+| 7. Accuracy | Khud ka check, aur PDF dobara bana kar milana |
+
+## Sawaal
+
+1. [Output mein kya milta hai?](#1-output-mein-kya-milta-hai)
+2. [Accuracy kaise check hoti hai?](#2-accuracy-kaise-check-hoti-hai)
+3. [Accuracy ka calculation kya hai, aur words kaun ginta hai?](#3-accuracy-ka-calculation-kya-hai-aur-words-kaun-ginta-hai)
+4. [Score kam aaye toh kya karein?](#4-score-kam-aaye-toh-kya-karein)
+5. [Table kaise banti hai?](#5-table-kaise-banti-hai)
+6. [Table ka high, medium, low kya hai?](#6-table-ka-high-medium-low-kya-hai)
+7. [Kai pages par chalne wali table?](#7-kai-pages-par-chalne-wali-table)
+8. [Scanned page ya photo mein table?](#8-scanned-page-ya-photo-mein-table)
+9. [Do-column wala form?](#9-do-column-wala-form)
+10. [Summary kaise banti hai?](#10-summary-kaise-banti-hai)
+11. [Kya summary zaroori hai?](#11-kya-summary-zaroori-hai)
+12. [Document ka type kaise pata chalta hai?](#12-document-ka-type-kaise-pata-chalta-hai)
+13. [AI ko context kaise milta hai?](#13-ai-ko-context-kaise-milta-hai)
+14. [600 pages ka PDF ho toh?](#14-600-pages-ka-pdf-ho-toh)
+15. [Score kam ho toh chunks ka kya hota hai?](#15-score-kam-ho-toh-chunks-ka-kya-hota-hai)
+16. [Second opinion check kya hai? (abhi sirf idea)](#16-second-opinion-check-kya-hai-abhi-sirf-idea)
+17. [AI kahan use hota hai, aur kahan nahi?](#17-ai-kahan-use-hota-hai-aur-kahan-nahi)
+18. [Images aur charts ka kya hota hai?](#18-images-aur-charts-ka-kya-hota-hai)
+19. [Text ki safai mein kya hota hai?](#19-text-ki-safai-mein-kya-hota-hai)
+20. [PDF se sawaal-jawab (RAG) kaise hota hai?](#20-pdf-se-sawaal-jawab-rag-kaise-hota-hai)
+21. [Kaise chalayein?](#21-kaise-chalayein)
+22. [Time, RAM aur privacy](#22-time-ram-aur-privacy)
+23. [Kis par kitna bharosa karein?](#23-kis-par-kitna-bharosa-karein)
+24. [Kya nahi hota?](#24-kya-nahi-hota)
+25. [Aage kya karna hai?](#25-aage-kya-karna-hai)
+26. [Mushkil shabd, aasaan matlab](#26-mushkil-shabd-aasaan-matlab)
+
+---
+
+## 1. Output mein kya milta hai?
+
+Har PDF ka ek folder banta hai:
+
+| File | Kya hai |
+|---|---|
+| `document.md` | Poora text, padhne layak. Yahi main output hai |
+| `document.json` | Sab details aur quality report |
+| `tables/` | Har table, CSV (Excel mein khulta hai) aur JSON mein |
+| `images/`, `charts/` | Pictures, aur charts ka data |
+| `analysis.json` | AI ki summary, document ka type aur key facts |
+| `text_chunks.jsonl`, `table_chunks.jsonl` | Chhote tukde, taaki PDF se sawaal-jawab (RAG) ho sake |
+| `rebuilt.pdf`, `rebuild.json` | Nikale hue data se dobara bani PDF, aur asli se uska milaan |
+
+## 2. Accuracy kaise check hoti hai?
+
+Har run ke aakhir mein (step 7) program khud check karta hai:
+
+| Cheez | Check | Warning kab |
+|---|---|---|
+| **Text** | PDF ke words output mein mile ya nahi | page par 90 % se kam |
+| **Scanned page** | OCR (photo se text padhne wala tool) kitna sure tha | average 0.85 se kam. Scanned page waise bhi hamesha check list mein aata hai |
+| **Table** | Structure samajhne mein doubt tha ya nahi | confidence `low` |
+| **Chart** | Number PDF ki drawing se aaye ya andaze se | andaza ho, ya AI ne picture se padha ho |
+| **Key facts** | AI ki likhi value text mein hai ya nahi | nahi mili |
+
+Alag se ek **exam** bhi hai: ek test PDF ki 23 tables ke sahi jawab pehle se likhe hain. Code badalne ke baad output unse milaya jaata hai (`evaluate_extraction.py`).
+
+**Kya nahi pakda jaata:**
+
+- Words sab aa gaye par order ulta-pulta hai.
+- Sahi number galat column mein chala gaya.
+- OCR ne galat padha, par use poora yakeen tha.
+
+Rebuild score words ki jagah milata hai, isliye pehli do galtiyan kabhi-kabhi dikha deta hai. Par sahi pages ko bhi kam score mil sakta hai, aur woh check list mein nahi jaata.
+
+## 3. Accuracy ka calculation kya hai, aur words kaun ginta hai?
+
+Words hamara Python code ginta hai, AI nahi. PyMuPDF library PDF ke andar ka text nikaalti hai, phir `accuracy.py` dono taraf ke words milata hai.
+
+```
+text score = output mein mile words / PDF ke words x 100
+```
+
+**Example:** page par 200 words hain, output mein 198 mile. Score = 99 %.
+
+- Ek word PDF mein 3 baar hai aur output mein 2 baar, toh 2 hi gine jaate hain.
+- Watermark, header aur footer nahi gine jaate.
+- Poore document ka score = saare pages ke mile words / saare words.
+- Scanned page ka score nahi banta. Uska text khud OCR se aaya hai, toh milane ke liye asli text hai hi nahi.
+
+## 4. Score kam aaye toh kya karein?
+
+Program khud kuch theek nahi karta, sirf batata hai. Doubtful cheezein wajah ke saath **"To check"** list mein aati hain: web UI ke Quality page par, aur `document.json` mein `quality.toCheck` ke andar.
+
+1. List mein likha page ya table kholo.
+2. Asli PDF se milao.
+3. Galti code ki ho, toh code theek karke PDF dobara chalao.
+
+## 5. Table kaise banti hai?
+
+1. **Dhoondho:** Docling batata hai ki page par table kahan hai. Jo chhoot jaaye, use hamara code dhoondhta hai.
+2. **Words uthao:** PDF ke apne words aur unki position.
+3. **Grid banao:** lines hain toh lines se rows aur columns. Lines nahi hain toh khaali jagah dekh kar.
+4. **Matlab samjho:** title kaunsa hai, header kaunsa, kaunsi row upar wali ka hi hissa hai.
+5. **Jodo:** table agle page par chal rahi ho toh dono hisse ek karo.
+6. **Save karo:** CSV, JSON aur chunks.
+
+Rules ko doubt ho toh AI se poocha ja sakta hai, jaise "header kitni rows ka hai?". AI sirf structure batata hai, **table ke numbers kabhi nahi likhta**.
+
+Digital PDF mein number seedha PDF se aata hai. Isliye galti aam taur par number ki nahi, **jagah** ki hoti hai: galat column, do rows ka judna, ya galat header.
+
+## 6. Table ka high, medium, low kya hai?
+
+| Confidence | Matlab |
+|---|---|
+| `high` | Program ko doubt nahi tha, ya doubt tha aur AI ne bhi wahi kaha |
+| `medium` | Doubt tha, aur AI ke jawab se structure badla |
+| `low` | Doubt baaki hai, jaise header andaze se chuna, ya ek cell mein kai numbers mil gaye |
+
+- `high` ka matlab "doubt nahi tha" hai, "100 % sahi" nahi.
+- `low` table output se hat-ti nahi. Warning ke saath rehti hai, use PDF se mila kar dekho.
+- `--no-vision` se tables ki AI madad band ho jaati hai (`--table-llm auto` se wapas on hoti hai). `--no-llm` se nahi.
+
+## 7. Kai pages par chalne wali table?
+
+Page 1 ki aakhri table aur page 2 ki pehli table tab judti hain jab:
+
+- beech mein koi asli text na ho (footer ya "carried forward" jaisi line chalti hai),
+- page 2 wali ka apna naya caption na ho,
+- columns match karein, ya Docling / "Continued" bataye ki table chal rahi hai.
+
+Judne par yeh sab saath chalta hai:
+
+- **Header:** page 2 par dobara chhapa header hat jaata hai, page 1 wala poori table par lagta hai.
+- **Group:** page 1 ka "Region: North" page 2 ki rows par bhi lagta hai, naya group aane tak.
+- **Tooti row:** aadhi row page 1 par aur aadhi page 2 par ho, toh jud sakti hai.
+- **Confidence:** sabse kamzor hisse wala lagta hai.
+
+3 ya zyada pages par bhi yahi hota hai.
+
+## 8. Scanned page ya photo mein table?
+
+**Poora page scan ho:**
+
+1. Photo saaf hoti hai: seedhi, roshni barabar, dhabbe kam.
+2. RapidOCR har word aur uski position padhta hai.
+3. Table ki lines photo mein dhoondhi jaati hain.
+4. Phir wahi grid wala tareeka chalta hai. Grid na bane toh Docling ki apni reading li jaati hai, `low` ke saath.
+
+Yahan numbers ki guarantee nahi hai. OCR galat padh sakta hai, jaise 10² ko 102. Zaroori numbers PDF se mila lo.
+
+**Digital page ke andar table ki photo ho:** rows aur columns nahi bante. Sirf photo ka text milta hai aur warning aati hai.
+
+**Seedhi `.jpg` ya `.png` file:** nahi chalti. Pehle uski PDF banao.
+
+## 9. Do-column wala form?
+
+Report ke lambe paragraphs mein pehle poora left column padha jaata hai, phir right. Form mein aisa nahi hota: wahan label aur value ki position se jodi banti hai.
+
+4 tarah ke chhote forms banakar test kiya (31 December 2026):
+
+| Form ka style | Nateeja |
+|---|---|
+| `Name: Asha`, bina line | Sahi, Field / Value table |
+| Fillable PDF (computer par bharne wala) | Sahi, Field / Value table |
+| Value line ke upar likhi ho | Left column ki table bani, right column ek lambi line ban gaya |
+| Label upar, value neeche box mein | Table nahi bani. Khaali box ke baad do labels chipak gaye |
+
+Aakhri style mein savdhaan rahein. "Blood group" khaali tha aur output aisa aaya:
+
+```
+Blood group Father's name
+
+Mohan
+```
+
+Yahan value galat label ke saath padhi ja sakti hai, aur koi warning nahi aati.
+
+## 10. Summary kaise banti hai?
+
+AI ek baar mein lagbhag 6,000 tokens (text ke chhote tukde) hi padh sakta hai.
+
+- **Chhota PDF:** poora ek hi baar mein jaata hai.
+- **Bada PDF:** pages ke group bante hain. Har group ki chhoti summary aur key facts bante hain. Phir ek aakhri call mein headings, chhoti summaries aur document ka shuruaati text jaata hai, aur final summary banti hai.
+- **`--fast`:** ek hi call, sirf headings aur shuru ka text. Baad ke pages ki baatein chhoot sakti hain.
+- **`--no-llm`:** summary aur key facts nahi bante.
+
+## 11. Kya summary zaroori hai?
+
+**Extraction ke liye nahi.** Text, tables, images, charts aur chunks summary ke bina bhi bante hain. Sawaal-jawab (RAG) bhi summary use nahi karta.
+
+| Kaam | Summary chahiye? |
+|---|---|
+| Sirf text ya tables nikaalna | Nahi, `--no-llm` lagao |
+| RAG / sawaal-jawab | Nahi |
+| Insaan ko document jaldi samajhna ho | Haan |
+| Invoice ya contract se naam, date, amount | Key facts kaam ke hain, summary optional |
+
+## 12. Document ka type kaise pata chalta hai?
+
+AI apne jawab mein ek alag field deta hai: `documentType`, jaise "Pay Slip" ya "form". Yeh na summary se nikalta hai, na key facts se.
+
+- **Type** batata hai ki document kya hai.
+- **Key facts** andar ki details dete hain: naam, date, amount.
+- **Ek line ki summary** tab kaam aati hai jab type "Report" jaisa general ho.
+
+Type ki koi fixed list nahi hai, isliye ek hi PDF par alag runs mein alag shabd aa sakte hain.
+
+## 13. AI ko context kaise milta hai?
+
+AI ko pichhla call yaad nahi rehta. Har call nayi hoti hai, isliye context hamara code saath bhejta hai:
+
+- **Har page group mein** page numbers jaate hain, par pichhle group ki summary nahi.
+- **Aakhri call mein** headings, PDF ka title, bookmarks, chhoti summaries aur shuruaati text jaata hai.
+- **Har chunk mein** file ka naam aur page number hota hai, saath mein section ki heading ya table ka caption. Lambi table toote toh header har tukde mein repeat hota hai.
+
+## 14. 600 pages ka PDF ho toh?
+
+Text, tables aur chunks wahi tareeke se bante hain, bas time zyada lagta hai. Dikkat **summary** mein hai.
+
+Aakhri call mein chhoti summaries ke liye sirf lagbhag 2,100 tokens ki jagah hai. Andaza hai ki usme 20 ke aas-paas summaries aati hain, jabki 600 pages se 50 se 100 ya zyada ban sakti hain. Baaki kat jaati hain. (Code dekh kar lagaya andaza hai, naapa nahi gaya.)
+
+**Behtar tareeka, abhi bana nahi hai: summary ki summary.**
+
+```
+600 pages -> chhoti summaries -> 10-10 jodkar badi summaries -> 1 final summary
+```
+
+Sirf type, title aur ek line chahiye ho toh `--fast` ki ek call aam taur par kaafi hai. Poore PDF ke key facts chahiye hon, toh AI ko saare pages padhne hi padenge.
+
+## 15. Score kam ho toh chunks ka kya hota hai?
+
+Chunks score dekhe bina bante hain aur sab embed hote hain. Matlab galat padha hua page ya table bhi sawaal ke jawab mein aa sakta hai.
+
+- Table ke chunk mein `confidence` likha hota hai, par search aur jawab wala code use nahi dekhta.
+- Jawab ke numbers chunk se milaye jaate hain. Chunk hi galat ho, toh galat jawab bhi pass ho jaata hai.
+- AI ki summary aur key facts chunks mein nahi jaate.
+
+**Behtar tareeka, abhi bana nahi hai:** har chunk par quality likhna, aur doubtful chunk se jawab aaye toh saath mein warning dena: "yeh page doubtful hai, PDF dekh lo".
+
+Tab tak: RAG banane se pehle "To check" list dekh lo.
+
+## 16. Second opinion check kya hai? (abhi sirf idea)
+
+Jaise do log wahi table alag-alag copy karein, phir dono copies milayein. Ek hamara grid, doosra Docling ki apni reading.
+
+Maano PDF mein Tax khaali hai aur Total 500 hai:
+
+| Reading | Item | Tax | Total |
+|---|---|---|---|
+| Pehli | Bin | 500 | |
+| Doosri | Bin | | 500 |
+
+500 dono mein hai, isliye words ki ginti farq nahi pakdegi. Dono readings ko milane se farq dikh jaayega aur warning di ja sakti hai.
+
+Yeh sirf samjhane ka example hai. Chhoti test tables mein khaali Tax column sahi padha gaya. Yeh check abhi bana nahi hai: [issue #30](https://github.com/rghvgrv/pdf-extract/issues/30).
+
+**Limits:** dono readings same galti karein toh pakad nahi aayegi, aur scan mein OCR ka galat number dono mein galat hi rahega.
+
+## 17. AI kahan use hota hai, aur kahan nahi?
+
+Local AI models (Ollama se) sirf in jagahon par chalte hain, aur sab band kiye ja sakte hain:
+
+| Kaam | Model | Band kaise karein |
+|---|---|---|
+| Summary, type, key facts | `qwen2.5:7b` | `--no-llm` |
+| Picture ka description, photo wale chart ka data | `qwen2.5vl:7b` | `--no-vision` |
+| Table ke structure mein doubt | `qwen2.5vl:7b` | `--table-llm off` ya `--no-vision` |
+| Sawaal-jawab (alag script) | `nomic-embed-text`, `qwen2.5:3b` | script mat chalao |
+
+**Sabse bada rule:** table ki values aur drawing se bane charts ke numbers PDF se aate hain, AI se nahi. AI band ho ya fail ho jaaye, tab bhi text, tables aur aise charts bante hain.
+
+Docling bhi andar se ek model hai, par woh sirf batata hai ki cheez **kahan** hai.
+
+## 18. Images aur charts ka kya hota hai?
+
+- **Chhoti, background, repeat hone wali aur sajawat ki pictures** chhod di jaati hain.
+- **Drawing se bana chart** (vector): bars, lines aur pie ki drawing naap kar numbers nikalte hain. AI nahi chahiye.
+- **Photo wala chart:** AI dekh kar batata hai. Yeh andaza hai, isliye check list mein aata hai.
+- **Picture ka text:** OCR se. QR aur barcode bhi padhe jaate hain.
+- **Description:** AI likhta hai. Bina text wali picture ka description check nahi ho sakta.
+
+Donut, 3D aur gradient wale charts drawing se nahi padhe jaate.
+
+## 19. Text ki safai mein kya hota hai?
+
+- Watermark hatta hai. Doubt ho (jaise akela grey "PAID") toh rakha jaata hai aur check list mein aata hai.
+- Header, footer aur page number main text se alag hote hain.
+- Column ya page par toota paragraph jodta hai.
+- Checkbox ☑ / ☐ bante hain, khaali line `____` banti hai.
+- Formulas seedhe text ban jaate hain: power aur fraction ka nishaan nahi rehta.
+
+## 20. PDF se sawaal-jawab (RAG) kaise hota hai?
+
+1. **Tukde:** text aur tables ke chunks bante hain, har ek lagbhag 2,000 characters tak.
+2. **Embed:** har chunk ka matlab numbers mein badalta hai (`rag.embed`).
+3. **Dhoondho:** sawaal se sabse milte-julte 5 chunks chune jaate hain.
+4. **Jawab:** AI sirf un 5 chunks se jawab deta hai aur batata hai kis chunk se liya.
+5. **Check:** jawab ka har number un chunks mein dhoondha jaata hai. Na mile toh batata hai.
+
+Sabse achha chunk bhi 0.60 se kam mile, toh AI se poocha hi nahi jaata: "The documents do not say."
+
+**Dhyan rahe:** yeh check banaye hue number pakadta hai. Sahi number ka galat matlab nikaala ho, toh nahi pakadta.
+
+## 21. Kaise chalayein?
+
+```
+# Tez, bina AI ke
+.venv\Scripts\python.exe extract_pdfs.py report.pdf --no-llm --no-vision
+
+# Sab kuch, AI ke saath
+.venv\Scripts\python.exe extract_pdfs.py report.pdf
+
+# Web UI, phir browser mein http://127.0.0.1:8765
+.venv\Scripts\python.exe -m ui
+
+# Sawaal-jawab
+.venv\Scripts\python.exe -m rag.embed output\<run>
+.venv\Scripts\python.exe -m rag.ask output\<run> "aapka sawaal"
+```
+
+| Zaroorat | Kaise chalayein |
+|---|---|
+| Sirf text aur tables | `--no-llm --no-vision` |
+| Type aur key facts bhi | `--no-vision` |
+| Bada PDF, sirf mota andaza chahiye | `--fast --no-vision` |
+| Pictures ka description bhi | Bina kisi option ke |
+
+## 22. Time, RAM aur privacy
+
+- **Privacy:** sab kuch laptop par hota hai. PDF kahin bheji nahi jaati, aur per page koi paisa nahi lagta.
+- **RAM:** 7B wale AI models ko 6 se 10 GB khaali RAM chahiye. Kam ho toh AI wala hissa fail hota hai, extraction nahi.
+- **Time:** scanned page ka OCR lagbhag 14 se 18 second. AI analysis 16 GB laptop par 3 se 31 minute per document (naapa hua).
+- **Dobara chalana:** AI ke purane jawab save rehte hain, toh wahi PDF wahi settings par dobara chalao toh AI se phir nahi poochha jaata.
+
+## 23. Kis par kitna bharosa karein?
+
+| Cheez | Bharosa | Kya karein |
+|---|---|---|
+| Digital PDF ka text | Zyada | Page score dekh lo |
+| Digital PDF ki table, `high` | Zyada, par 100 % nahi | Paise wale numbers ek baar mila lo |
+| Drawing se bana chart | Zyada | Check list dekh lo |
+| Table, `low` | Kam | PDF se milao |
+| Label upar, value box mein wala form | Kam | PDF se milao |
+| Scanned page | Kam | Zaroori numbers PDF se milao |
+| Photo wale chart ka data | Kam | Andaza samjho |
+| AI ki summary aur description | Kam | Padhne ke liye theek, faisle ke liye nahi |
+
+**Test ke numbers:** test PDF par 23 mein se 23 tables ka structure sahi, aur 99.98 % text mila. Rules 3 test PDFs par bane hain, isliye naye tarah ke PDF par nateeja alag ho sakta hai.
+
+## 24. Kya nahi hota?
+
+- `.jpg`, `.png`, Word ya Excel file seedhe nahi chalti, sirf PDF.
+- Scan sirf English ke padhe jaate hain. Hindi, Arabic wagairah nahi.
+- Digital page ke andar table ki photo se rows aur columns nahi bante.
+- Ek baar mein ek hi PDF chalti hai. Yeh kai logon ke liye banaya server nahi hai.
+- PyMuPDF ka licence AGPL hai: closed-source product mein daalne se pehle commercial licence chahiye.
+
+## 25. Aage kya karna hai?
+
+Yeh kaam abhi baaki hain:
+
+| Kaam | Kyun |
+|---|---|
+| Chunks par quality likhna aur jawab ke saath warning | Galat data bina warning ke jawab tak pahunchta hai |
+| Do-column forms: label upar wala aur line wala style | Value galat label se jud sakti hai |
+| Lambi summary hatana; type, title, ek line aur key facts rakhna | Extraction aur RAG ko zaroorat nahi |
+| Bade PDF ke liye summary ki summary | Baad ke pages chhoot jaate hain. Lambi summary hati toh zaroorat nahi |
+| Document type ki fixed list | Ek hi PDF ka type alag-alag aata hai |
+| UI mein title aur date dikhana | UI galat field naam dhoondhta hai |
+| Second opinion check ([#30](https://github.com/rghvgrv/pdf-extract/issues/30)) | Galat table bhi `high` ho sakti hai |
+| Text ke order ka check | Abhi sirf words gine jaate hain |
+| Digital page mein table ki photo padhna | Sirf text milta hai |
+| AI score ([PR #29](https://github.com/rghvgrv/pdf-extract/pull/29)) | AI ke likhe numbers, naam aur key facts PDF se milata hai |
+
+## 26. Mushkil shabd, aasaan matlab
+
+| Shabd | Matlab |
+|---|---|
+| **Digital PDF** | Jisme text select ho sakta hai |
+| **Scanned PDF** | Page ki photo, text select nahi hota |
+| **Text layer** | PDF ke andar chhupa asli text |
+| **OCR** | Photo dekh kar text padhna |
+| **Docling** | Batata hai page par text, table aur picture kahan hai |
+| **PyMuPDF** | PDF se asli words, lines aur unki position nikaalta hai |
+| **RapidOCR** | Hamara OCR tool |
+| **Ollama** | Laptop par AI model chalane wala program |
+| **LLM** | Text samajhne aur likhne wala AI |
+| **Vision model** | Picture dekhne wala AI |
+| **Token** | Text ka chhota tukda. AI ki padhne ki limit isi mein naapi jaati hai |
+| **Chunk** | Document ka chhota tukda, sawaal-jawab ke liye |
+| **Embedding** | Text ke matlab ko numbers mein badalna, taaki milta-julta text mil sake |
+| **RAG** | Pehle sahi tukde dhoondho, phir unhi se jawab do |
+| **Confidence** | Program ko kitna yakeen tha. Sahi hone ki guarantee nahi |
+| **Text retention** | PDF ke kitne words output tak pahunche |
+| **toCheck** | Woh list jo insaan ko dekhni chahiye |
+| **Vector chart** | Drawing se bana chart, photo nahi |
