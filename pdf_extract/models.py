@@ -1,9 +1,9 @@
-"""Docling and PaddleOCR, loaded once on first use and shared by every PDF."""
+"""Docling and RapidOCR, loaded once on first use and shared by every PDF."""
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
-from pdf_extract.config import IMAGE_SCALE, PADDLE_ONEDNN, PICTURE_CLASSIFICATION
+from pdf_extract.config import IMAGE_SCALE, PICTURE_CLASSIFICATION
 from pdf_extract.runlog import log
 
 
@@ -12,8 +12,7 @@ from pdf_extract.runlog import log
 # ======================================================================
 
 class Models:
-    def __init__(self, settings):
-        self.settings = settings
+    def __init__(self):
         self._converters = {}
         self._ocr = None
         self.ocr_unavailable = None
@@ -56,25 +55,15 @@ class Models:
         return result
 
     def ocr(self, run):
-        """PaddleOCR (3.x, or 2.x as a fallback), or None if not installed."""
+        """RapidOCR (PP-OCRv6 small on PyTorch: 14-18 s a scanned page on CPU), or None if it cannot be loaded."""
         if self._ocr is None and self.ocr_unavailable is None:
             try:
-                from paddleocr import PaddleOCR
-            except ImportError as ex:
+                from rapidocr import EngineType, RapidOCR
+                torch = EngineType.TORCH
+                # every line is returned with its score: scans.py leaves out the weak ones and counts them
+                self._ocr = RapidOCR(params={"Global.log_level": "error", "Global.text_score": 0.0,
+                                             "Det.engine_type": torch, "Cls.engine_type": torch, "Rec.engine_type": torch})
+            except Exception as ex:
                 self.ocr_unavailable = str(ex)
-            else:
-                lang = self.settings.language
-                try:   # 3.x; our own clean-up straightens pages, so no unwarping
-                    self._ocr = PaddleOCR(lang=lang, use_doc_orientation_classify=False,
-                                          use_doc_unwarping=False, use_textline_orientation=True,
-                                          enable_mkldnn=PADDLE_ONEDNN)
-                except Exception:
-                    try:
-                        self._ocr = PaddleOCR(
-                            lang=lang, use_angle_cls=True)   # 2.x
-                    except Exception as ex:
-                        self.ocr_unavailable = str(ex)
-            if self.ocr_unavailable:
-                run.warn(f"PaddleOCR not available ({self.ocr_unavailable}) - "
-                         "pip install paddleocr paddlepaddle")
+                run.warn(f"RapidOCR not available ({ex}) - pip install rapidocr")
         return self._ocr

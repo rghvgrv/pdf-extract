@@ -33,10 +33,10 @@ flowchart TD
     Q4 -.-> T3[TableFormer cells alone: cell text matched<br/>by position, errors on spans and multi-level headers]
 
     T1 --> Q5{Scanned pages and<br/>text inside pictures? R4}
-    Q5 --> O1[PaddleOCR PP-OCRv5:<br/>best open accuracy on real documents,<br/>angle classifier, 80+ languages, Apache-2.0]
+    Q5 --> O1[RapidOCR: PP-OCRv6 small on PyTorch,<br/>14-18 s a page on CPU, Apache-2.0]
     Q5 -.-> O2[Tesseract: needs a system install,<br/>weaker on noisy scans and tables]
     Q5 -.-> O3[EasyOCR / docTR: slower or less accurate]
-    Q5 -.-> O4[RapidOCR: same Paddle models on ONNX,<br/>lighter; the fallback if Paddle breaks]
+    Q5 -.-> O4[PaddleOCR: minutes a page on CPU without oneDNN]
 
     O1 --> Q6{Language understanding<br/>where the PDF can't answer?}
     Q6 --> LL1[Ollama: one-line install on Windows / macOS / Linux,<br/>model pulls, JSON mode, local HTTP API]
@@ -78,8 +78,8 @@ Solid arrows: chosen. Dotted arrows: considered and rejected.
 
 | Option | Accuracy on real scans | Install | Languages | Verdict |
 |---|---|---|---|---|
-| **PaddleOCR 3 (PP-OCRv5)** | high | pip | 80+ | **chosen** |
-| RapidOCR | high (same models, ONNX) | pip | fewer | fallback option |
+| **RapidOCR 3 (PP-OCRv6 small, PyTorch)** | high: all 90 decimals right on the two scanned test pages | pip, already there with Docling | Latin script, Chinese, Japanese | **chosen**: 14-18 s a page on a laptop CPU |
+| PaddleOCR 3 | high | pip | 80+ | over 10 minutes for one scanned page without oneDNN |
 | Tesseract 5 | medium | system binary | 100+ | weaker on noisy pages |
 | EasyOCR | medium | pip, PyTorch | 80+ | slower |
 | docTR | high | pip, PyTorch / TF | Latin mostly | languages |
@@ -99,7 +99,7 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 
 | Need | Chosen | Why not the others |
 |---|---|---|
-| Scan clean-up, QR / barcodes | OpenCV (headless) | already a dependency of Docling / Paddle; scikit-image has no barcode reader |
+| Scan clean-up, QR / barcodes | OpenCV (headless) | already a dependency of Docling; scikit-image has no barcode reader |
 | CSV / data frames | pandas | already a dependency of Docling |
 | Packaging | uv + `uv.lock` | exact, reproducible installs in seconds; pip has no lock file, Poetry is slower |
 | Code layout | a thin command line (`extract_pdfs.py`) over the `pdf_extract` package, one module per step / concern, settings and prompts in their own files | one 5,000-line file was hard to read and review; a package per step keeps each part small and testable, with no framework or plugin layer |
@@ -111,13 +111,24 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **Every table value is PDF text** | R1: OCR and models change digits; the text layer is exact | Tables on scanned pages fall back to Docling's TableFormer cells |
 | **Rules first, LLM only for doubts** (`--table-llm auto`) | Rules are fast, repeatable and testable; in the test PDFs 1 of 53 tables needed a second opinion | Rules are tuned on the test PDFs; new layouts may need new rules |
 | **The LLM answers questions, it never writes values** | A table LLM answer is a few integers (header rows, title rows...) checked against the grid; a wrong answer is rejected | Less help from the model on badly broken grids |
-| **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Donut, 3D, gradient bars not covered; they fall back to vision |
+| **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Ring-segment donuts, 3D, gradient bars not covered; they fall back to vision |
 | **Everything optional fails soft** | OCR, Ollama, classifier can be missing or broken; text, tables and vector charts must still come out | Warnings instead of hard failures; read the `toCheck` list |
 | **Self-check every run** | Silent loss is the worst failure in RAG | A few seconds per document |
 | **When in doubt, keep the text and list it** | A grey PAID badge looks like a watermark, a repeated total like a running footer; text removed by mistake is lost silently, text kept is seen in `toCheck` | A small grey watermark printed once on the page stays in the text |
 | **Tables merge over a page only with nothing between them** | Two invoices with the same header became one table | A sentence that really interrupts one table splits it (unless Docling linked the parts). What a page break brings with it does not: "continued" captions (English, German, French, Spanish and a few more), a short label with an amount (above the next part: an amount printed on the page before), a few words at the page foot. A label with a number of its own ("Invoice 1002", "2. Orders") is text; a short heading without one at the very foot of a page is still taken for such words |
 | **The local web app trusts neither other websites nor files from a PDF** | Any page open in the browser can send requests to `127.0.0.1`, and an `.html` attached to a PDF would run its script as the app. So: only local host names, changes only from the app's own pages, and every file type not on a short list is downloaded, not shown | A tool on another site or port cannot drive the API from a browser; command-line tools can. Other programs on the same computer are not kept out: there is no login |
-| **PaddleOCR with oneDNN off** (`PADDLE_ONEDNN = False`) | PaddlePaddle 3.x's new executor fails with oneDNN on CPU (`ConvertPirAttribute2RuntimeAttribute not support`) | Slower OCR on CPU; turn on with a Paddle build where it works |
+| **A figure's words are its labels** (`figures.py`) | Axis numbers and box labels lined up like cells: in two research papers 12 of 31 tables found were not tables | A real table that has a "Figure" caption, or that is classified as a chart, stays a picture with its text |
+| **White areas do not join charts** | Two charts drawn side by side on white boxes were read as one, with each other's legend names | Parts of one chart that do not touch are joined only when none of them reads as a chart of its own |
+| **Formulas kept as plain text, and listed** | Docling leaves `formula-not-decoded` in their place; lost text is worse than flat text | Fractions, powers and indices are not marked |
+| **Every scanned page is listed to check** | OCR confidence does not show a lost power: 10²⁰ is read as 1020 with a high score | Each scanned PDF has at least one entry in `toCheck` |
+| **English only: one OCR engine, no language option** | The documents are English. Other scripts needed PaddleOCR next to RapidOCR (a second engine, up to 10.3 GB for one page, a process of its own) and a language given for every run | Scans in Cyrillic, Arabic, Korean and other scripts are not read; where hardly any text comes out, the page is listed to check |
+| **A page whose font has no letter map is read by OCR** | Its text layer is nonsense (`6WDWHPHQW` for `Statement`) and was passed on as good text, tables included | OCR accuracy instead of exact text on those pages; only noticed when control or private characters come out |
+| **Chart values from the vision model are always to check; the same values for every series are refused** | In a live run the model gave six different curves the same four values and did not call them estimates | A real chart with identical series, as a picture, loses its data |
+| **A model cannot shorten a header the PDF draws** | In a live run with `--table-llm always` it answered 1 header row where the rule under the header shows 2; half the column names became a data row | The rules' count stands even where the drawing misleads |
+| **A scanned table Docling takes for a picture is read from the OCR words** | On two of twelve test scans the second table came out as loose lines, with no warning, though the picture classifier called it a table | Only where three or more columns line up; a table that stays a picture is listed to check |
+| **A dark page with light text is turned over before OCR** | The shadow clean-up left smudges on it and the table was lost | Its cleaned copy is dark on light; only when one dark tone fills more than 60 % of the page |
+| **Pages set sideways are turned before anything else** | A wide table printed sideways came out with rows and columns swapped | Only when 90 % of the page's text runs that way |
+| **A damaged file is drawn anew, only when Docling refuses it** | Docling gives up on a cut-off file; most of its pages can still be read. A file Docling does read lost text in a repaired copy | Links and form fields of such a file are lost |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 
 ## Docling only: MinerU removed
@@ -126,4 +137,4 @@ MinerU 4.4.6 ran for a while as an optional second engine in the local UI, with 
 
 ## Licence note
 
-PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), PaddleOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction.
+PyMuPDF is **AGPL-3.0**. Internal use is fine; shipping this tool inside a closed-source product or service needs a commercial licence from Artifex, or a switch to pdfplumber / pypdfium2 for the low-level layer. Docling (MIT), RapidOCR (Apache-2.0), Ollama (MIT) and Qwen2.5 7B (Apache-2.0) have no such restriction.

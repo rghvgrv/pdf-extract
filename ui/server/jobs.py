@@ -204,13 +204,13 @@ class JobManager:
 
     # ------------------------------------------------------------ worker processes
 
-    def _start_worker(self, language):
+    def _start_worker(self):
         jobs_in, out = self.ctx.Queue(), self.ctx.Queue()
         proc = self.ctx.Process(target=worker_main, name="pdf-worker",
                                 args=(jobs_in, out, self.cancel_target, self.low_memory,
                                       config.OLLAMA_HOST, config.HEARTBEAT_INTERVAL_S))
         proc.start()
-        self.worker = {"proc": proc, "pid": proc.pid, "in": jobs_in, "out": out, "language": language,
+        self.worker = {"proc": proc, "pid": proc.pid, "in": jobs_in, "out": out,
                        "served": 0, "baseline_rss": None, "start_rss": None, "last_rss": None,
                        "heartbeat": time.time(), "started": time.time()}
 
@@ -228,7 +228,7 @@ class JobManager:
             kill_tree(w["proc"].pid)
         w["proc"].join(1)
 
-    def _reuse(self, job_status, next_language):
+    def _reuse(self, job_status):
         w = self.worker
         gb = memory.GB
         reasons = []
@@ -240,8 +240,6 @@ class JobManager:
             reasons.append("available RAM below REUSE_MIN_FREE_GB")
         if job_status != "done":
             reasons.append(f"job ended {job_status}")
-        if next_language and next_language != w["language"]:
-            reasons.append("next job uses another OCR language")
         return not reasons, reasons
 
     # ------------------------------------------------------------ loop
@@ -357,8 +355,7 @@ class JobManager:
             fields.update(summary=m["summary"], output_dir=m["summary"]["output"], progress=1.0, eta_seconds=0)
         if models_used(job["settings"]):
             self.unload_models(job["id"], job["settings"])
-        nxt = self.store.get(self.queue[0]) if self.queue else None
-        reuse, reasons = self._reuse(status, nxt and nxt["settings"].get("language"))
+        reuse, reasons = self._reuse(status)
         a["diag"].worker_info.update(pid=w["pid"], jobs_served=w["served"], recycled_after=not reuse,
                                      recycle_reasons=reasons, rss_gb_after=round(m["rss"] / memory.GB, 3),
                                      rss_gb_start=round((w["start_rss"] or 0) / memory.GB, 3))
@@ -464,11 +461,8 @@ class JobManager:
                     self.transition(job["id"], waiting_reason=reason)
                 return
         self.queue.popleft()
-        language = job["settings"].get("language")
-        if self.worker and self.worker["language"] != language:
-            self._stop_worker()
         if self.worker is None:
-            self._start_worker(language)
+            self._start_worker()
         run_dir = self.output_root / f"ui_{datetime.now():%Y-%m-%d_%H-%M-%S}_{job['id'][:8]}"
         diag = memory.JobDiagnostics(est, below_estimate=avail < est)
         self.cancel_target.value = b""

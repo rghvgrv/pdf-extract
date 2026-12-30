@@ -1,4 +1,5 @@
 """Layer 4: the grid - rows and columns from lines or white space."""
+import re
 from collections import Counter
 from dataclasses import dataclass
 
@@ -59,6 +60,12 @@ def whitespace_gaps(lines, x_left, x_right):
         counted.append([(a, b) for a, b, _ in ps])
     if not counted:
         return []
+    # lines of group labels above the column names ("Three Months Ended" over six columns) cross
+    # the columns on purpose: they do not count against a gap, however many there are
+    most = max(len(ps) for ps in counted)
+    names = next(k for k, ps in enumerate(counted) if len(ps) >= 0.6 * most)
+    if most >= 4 and len(counted) - names >= 3:
+        counted = [ps for k, ps in enumerate(counted) if k >= names or len(ps) > 0.5 * most]
     step = 0.5
     bins = [0] * (int(width / step) + 2)
     for ps in counted:
@@ -143,6 +150,55 @@ def whitespace_gaps(lines, x_left, x_right):
     return gaps
 
 
+NUMBER_RE = re.compile(r"[-−–+±(]?[$€£]?\d[\d.,]*[%KMBk×x)*†‡]*(?:\[\d+\])?|[-−–—]")
+CURRENCY_RE = re.compile(r"[$€£¥₹]|US\$|CHF|EUR|USD|GBP|INR|Rs\.?")
+NUMBER_GAP = 0.45               # x font size: numbers closer than this are one value ("1 234 567")
+
+
+def number_columns(lines, x0, x1):
+    """Boundaries inside one column (x0 to x1) that holds several columns of numbers set too
+    close for whitespace_gaps, or beside a drawn line that made white space not count: most of
+    its lines are numbers only, and the numbers stand at the same places in every line. [x]"""
+    rows = [ws for ln in lines for ws in [[w for w in ln if x0 <= (w.rect.x0 + w.rect.x1) / 2 < x1]] if ws]
+    numeric = [ws for ws in rows if all(NUMBER_RE.fullmatch(w.text) for w in ws)]
+    several = [ws for ws in numeric if len(ws) >= 2]
+    if len(several) < 3 or len(numeric) < 0.6 * len(rows) or \
+            any(b.rect.x0 - a.rect.x1 < NUMBER_GAP * a.size for ws in several for a, b in zip(ws, ws[1:])):
+        return []
+    stacks = []                 # [left, right] of the numbers standing above each other
+    for a, b in sorted((w.rect.x0, w.rect.x1) for ws in numeric for w in ws):
+        if stacks and a <= stacks[-1][1]:
+            stacks[-1][1] = max(stacks[-1][1], b)
+        else:
+            stacks.append([a, b])
+    if any(sum(1 for w in ws if a <= w.rect.x0 <= b) > 1 for ws in several for a, b in stacks):
+        return []               # two numbers of a line in one stack: not columns
+    out = []
+    for (_, a), (b, _) in zip(stacks, stacks[1:]):
+        # in the gap, where the fewest words of the header run across
+        xs = [a + (b - a) * k / 10 for k in range(1, 10)]
+        out.append(min(xs, key=lambda x: (sum(1 for ws in rows for w in ws if w.rect.x0 < x < w.rect.x1),
+                                          abs(x - (a + b) / 2))))
+    return out
+
+
+def before_currency(lines, col_x, x):
+    """Where the boundary x belongs when it cuts a currency sign from its number ("$ | 69,958",
+    the sign set at the left of the column): left of the sign. None if there is a boundary
+    there already; x itself when it cuts nothing."""
+    signs = []
+    for ln in lines:
+        for a, b in zip(ln, ln[1:]):
+            if a.rect.x1 <= x + 1 and b.rect.x0 >= x - 1 and CURRENCY_RE.fullmatch(a.text) and NUMBER_RE.fullmatch(b.text):
+                signs.append(a.rect.x0)
+    if not signs:
+        return x
+    left = max(c for c in col_x if c < x)
+    end = max([w.rect.x1 for ln in lines for w in ln if left < (w.rect.x0 + w.rect.x1) / 2 and w.rect.x1 <= min(signs)
+               and NUMBER_RE.fullmatch(w.text)] + [left])
+    return None if end == left else (end + min(signs)) / 2
+
+
 def _wrap_threshold(gaps):
     """The largest vertical gap that is still a wrapped line, when the gaps
     between text lines fall into two groups (tight wraps, wider rows); None
@@ -212,6 +268,20 @@ def build_grid(box, words, segs, cols=None):
             kinds[x] = "space"
             added += 1
     col_x.sort()
+    for x0, x1 in [] if cols else list(zip(col_x, col_x[1:])):
+        for x in number_columns(lines, x0, x1):
+            col_x.append(x)
+            kinds[x] = "numbers"
+            added += 1
+    col_x.sort()
+    for x in [] if cols else [x for x in col_x if kinds.get(x) in ("space", "numbers")]:
+        new = before_currency(lines, col_x, x)
+        if new != x:
+            col_x.remove(x)
+            if new is not None:
+                col_x.append(new)
+                kinds[new] = kinds[x]
+            col_x.sort()
     columns_from = "the table's part on the page before" if cols else \
         "lines" if inner_v and not added else "white space" if not inner_v else "lines + white space"
 
@@ -228,6 +298,36 @@ def build_grid(box, words, segs, cols=None):
                 j = col_of((a + b) / 2)
                 out[j] = f"{out[j]} {' '.join(w.text for w in ws)}".strip()
         return out
+
+    # ---- a label centred beside the rows it is for ("(A)" next to four rows between two rules), on a
+    # line of its own between them: taken out here, put on all of these rows below
+    side_labels = []            # (words, top, bottom of its band)
+    edges = [y_top] + inner_h + [y_bottom]
+    for y0, y1 in zip(edges, edges[1:]) if inner_h else []:
+        band = [ln for ln in lines if y0 <= sum(_line_box(ln)) / 2 < y1]
+        alone = [ln for ln in band if filled(ln) == {0}]
+        rest = [ln for ln in band if ln not in alone]
+        if len(alone) == 1 and len(rest) >= 2 and not any(0 in filled(ln) for ln in rest):
+            top, low = _line_box(alone[0])
+            if _line_box(rest[0])[0] < top and low < _line_box(rest[-1])[1] and \
+                    any(min(low, b) - max(top, a) > 0.2 * (low - top) for a, b in map(_line_box, rest)):
+                side_labels.append((alone[0], y0, y1))
+    if side_labels:
+        gone = {id(w) for ln, _, _ in side_labels for w in ln}
+        lines = [ln for ln in lines if id(ln[0]) not in gone]
+        words = [w for w in words if id(w) not in gone]
+
+    # ---- the header between the first two rules, names of one, two or three lines centred beside
+    # each other ("train / steps" beside "N"): its lines overlap in height, so they are one row
+    header_lines = 0
+    if inner_h:
+        head = [ln for ln in lines if _line_box(ln)[1] <= inner_h[0] + 1]
+        boxes = [_line_box(ln) for ln in head]
+        if 2 <= len(head) <= 5 and len(lines) - len(head) >= 3 and len(set().union(*map(filled, head))) >= 3 \
+                and any(b0 < a1 - 0.2 * (a1 - a0) for (a0, a1), (b0, _) in zip(boxes, boxes[1:])) \
+                and not any(NUMBER_RE.fullmatch(w.text) for ln in head for w in ln) \
+                and not any(crosses(a, b, c) for ln in head for a, b, _ in phrases(ln) for c in col_x[1:-1]):
+            header_lines = len(head)
 
     # ---- rows: drawn lines when (almost) every band between them holds one
     # text line; otherwise text lines, wrapped lines joined to their row
@@ -293,6 +393,8 @@ def build_grid(box, words, segs, cols=None):
                     join = True              # small print right under its cell ("Email ID: ...")
                 elif len(mine) <= max(1, n_cols // 2):
                     open_lines += 1          # mostly empty: might be a wrapped line, left for the meaning step
+            if k < header_lines:
+                join = True
             if join:
                 groups[-1].append(k)
                 joined += 1
@@ -326,6 +428,16 @@ def build_grid(box, words, segs, cols=None):
         for p in phrases(ln):
             row_phrases.setdefault(row_of((a + b) / 2), []).append(p)
 
+    def apart(ws, x):
+        """Numbers side by side, set just too close to be phrases of their own; or a row of
+        amounts OCR read as one line."""
+        if all(NUMBER_RE.fullmatch(w.text.rstrip("$€£")) or CURRENCY_RE.fullmatch(w.text) for w in ws) and \
+                sum(1 for w in ws if NUMBER_RE.fullmatch(w.text.rstrip("$€£"))) >= 2 and \
+                not any(crosses(w.rect.x0, w.rect.x1, x) for w in ws):
+            return True
+        return kinds.get(x) == "numbers" and any(a.rect.x1 <= x <= b.rect.x0 and b.rect.x0 - a.rect.x1 >= NUMBER_GAP * a.size
+                   for a, b in zip(ws, ws[1:]))
+
     # ---- merged cells: neighbours with nothing between them
     parent = {(i, j): (i, j) for i in range(n_rows) for j in range(n_cols)}
 
@@ -350,7 +462,8 @@ def build_grid(box, words, segs, cols=None):
             if rule:
                 merge = not cover[i]
             else:
-                merge = any(crosses(a, b, x) for a, b, _ in row_phrases.get(i, []))
+                merge = any(crosses(a, b, x) and not apart(ws, x)
+                            for a, b, ws in row_phrases.get(i, []))
                 # a label with a short rule under it ("2025" over Landfill | Recycled
                 # | Diversion) spans the columns the rule spans
                 ws = base.get((i, j), []) + base.get((i, j + 1), [])
@@ -385,6 +498,13 @@ def build_grid(box, words, segs, cols=None):
         for a, b, p, q in blocks:
             ws = [w for i in range(a, b + 1) for j in range(p, q + 1) for w in base.get((i, j), [])]
             cells.append(GCell(a, p, b - a + 1, q - p + 1, ws, (col_x[p], row_y[a], col_x[q + 1], row_y[b + 1])))
+
+    for ws, y0, y1 in side_labels:
+        rows = [i for i in range(n_rows) if y0 <= (row_y[i] + row_y[i + 1]) / 2 < y1]
+        if rows:
+            cells = [c for c in cells if not (c.col == 0 and c.colspan == 1 and c.row in rows and not c.words)]
+            cells.append(GCell(rows[0], 0, len(rows), 1, ws,
+                               (col_x[0], row_y[rows[0]], col_x[1], row_y[rows[-1] + 1])))
 
     # ---- rows and columns without any text go (a double border, padding); columns taken from
     # the page before stay, empty or not

@@ -80,7 +80,7 @@ def subheading_page(path):
 
 @pytest.fixture(scope="module")
 def models():
-    return Models(Settings(**OFF))
+    return Models()
 
 
 def run(models, tmp_path, make):

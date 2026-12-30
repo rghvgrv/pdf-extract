@@ -34,7 +34,10 @@ def test_failed_scan_and_grey_badge_are_listed(tmp_path, monkeypatch):
     for i in range(5):
         page.insert_text((50, 60 + 16 * i), "The goods are delivered within thirty days of the order.")
     page.insert_text((450, 300), "PAID", color=(0.75, 0.75, 0.75))
-    pdf.new_page()                              # page 2: no text = a scan
+    scan = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 60, 80), False)
+    scan.clear_with(200)
+    page = pdf.new_page()                       # page 2: a picture and no text = a scan
+    page.insert_image(page.rect, stream=scan.tobytes("png"))
     pdf.save(tmp_path / "in.pdf")
     process_pdf(tmp_path / "in.pdf", tmp_path / "run", Settings(llm=False, vision=False, ocr=False, table_llm="off"),
                 Models())

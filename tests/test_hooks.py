@@ -29,7 +29,7 @@ IGNORED = {"processing", "bbox", "parts", "spans"}
 
 @pytest.fixture(scope="module")
 def models():
-    return Models(Settings(**OFF))
+    return Models()
 
 
 @pytest.fixture(scope="module")

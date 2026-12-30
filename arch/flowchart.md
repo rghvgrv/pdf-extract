@@ -21,7 +21,7 @@ flowchart TD
     B -- yes --> B2[Files / folders, -r for sub-folders]
     B1 --> C[Find PDFs]
     B2 --> C
-    C --> D[Load models once:<br/>Docling, PaddleOCR on first need]
+    C --> D[Load models once:<br/>Docling, OCR on first need]
     D --> E[[For each PDF]]
 
     E --> S1[1. PARSE]
@@ -44,15 +44,18 @@ flowchart TD
 flowchart TD
     P0[Open with PyMuPDF] --> P1{Encrypted?}
     P1 -- yes --> PX[Stop: error for this PDF]
-    P1 -- no --> P2{Page has fewer than<br/>50 characters of text?}
+    P1 -- no --> P1a[Turned and sideways pages set upright;<br/>a page whose font has no letter map counts as a scan]
+    P1a --> P2{Page has fewer than<br/>50 characters of text,<br/>and is not blank or a short text page?}
     P2 -- no, digital page --> P5
     P2 -- yes, scanned page --> P3{--scan-ocr}
-    P3 -- paddle, default --> P4[Render 300 dpi -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> PaddleOCR<br/>-> invisible text layer -> scans_cleaned.pdf]
+    P3 -- paddle, default --> P4[Render 300 dpi -> dark page turned over -> deskew -> flatten lighting<br/>-> denoise -> best rotation -> RapidOCR<br/>-> invisible text layer -> scans_cleaned.pdf]
     P4 -. clean-up fails .-> P4c[Original page kept,<br/>listed in quality.toCheck]
     P4c --> P5
     P3 -- docling --> P4b[Docling page OCR]
     P4 --> P5
     P4b --> P5[Docling: layout model, reading order,<br/>TableFormer boxes, picture classifier]
+    P5 -. refuses a damaged file .-> P5a[File drawn anew from what can be read,<br/>listed in quality.toCheck]
+    P5a --> P5
     P5 --> P6[PDF facts: metadata, outline, links,<br/>form fields, comments, attachments]
 ```
 
@@ -63,7 +66,8 @@ flowchart LR
     C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed;<br/>a lone grey PAID is kept, to check]
     C1 --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
     C2 --> C3[Paragraphs split across<br/>columns or pages joined]
-    C3 --> C4[Characters: ligatures, hyphens,<br/>letter-spacing, line-break compounds]
+    C3 --> C3a[Formulas kept as plain text, to check;<br/>two-column order: gaps from paragraphs only]
+    C3a --> C4[Characters: ligatures, hyphens,<br/>letter-spacing, line-break compounds]
 ```
 
 ## 3. Tables
@@ -79,7 +83,7 @@ flowchart TD
     T2a --> T3[Words from PyMuPDF:<br/>watermarks / faint text out, superscripts,<br/>math minus, rotated headers]
     T3 --> T4{Drawn rules?}
     T4 -- yes --> T5[Columns and rows from lines;<br/>merged cells where lines stop]
-    T4 -- no --> T6[Columns from white space,<br/>rows from text lines]
+    T4 -- no --> T6[Columns from white space and number columns,<br/>currency signs with their number,<br/>rows from text lines]
     T5 --> T7[Rules decide meaning:<br/>title rows, header rows, field list,<br/>wrapped rows, from bold / fills / rules / types]
     T6 --> T7
     T7 --> T8{Rules unsure and<br/>--table-llm auto?}
@@ -91,7 +95,7 @@ flowchart TD
     T9b --> T10[Assemble columns + rows;<br/>caption, notes, footnotes]
     T3 -. no grid of 2x2 .-> TD[Fall back to Docling's own<br/>TableFormer cells]
     TD --> T10
-    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text;<br/>words outside the table stay as text]
+    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text;<br/>not in figures, prose or author blocks;<br/>words outside the table stay as text]
     T11 --> T12[Merge tables continuing on the next page,<br/>unless there is text between them<br/>(not: continued captions, carried-forward lines)]
     T12 --> T13[CSV + JSON per table,<br/>RAG chunks <= 2000 chars, header repeated]
 ```
@@ -108,7 +112,7 @@ flowchart TD
     I3 --> I4{Drawn as vectors?<br/>axes, bars, wedges, markers}
     I4 -- yes --> I5[Read chart from the drawing:<br/>axis fit from tick labels, bars, stacks,<br/>pie slice areas, line / scatter points]
     I4 -- no --> I6
-    I5 --> I6[PaddleOCR text, QR / barcodes]
+    I5 --> I6[Text: the PDF's own words of a drawn figure,<br/>else OCR; QR / barcodes]
     I6 --> I7{--no-vision?}
     I7 -- yes --> I9
     I7 -- no --> I8[qwen2.5vl:7b: description, kind;<br/>chart data only if no vector chart]

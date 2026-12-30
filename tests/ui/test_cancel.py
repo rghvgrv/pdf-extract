@@ -101,7 +101,7 @@ def test_done_right_after_cancel_wins(client, tmp_path, fake_memory):
         with mgr.lock:
             mgr.queue.remove(job["id"])
             mgr.worker = {"proc": FakeProc(sleeper.pid), "pid": sleeper.pid, "in": FakeQueue(), "out": FakeQueue(),
-                          "language": "en", "served": 0, "baseline_rss": None, "start_rss": None,
+                          "served": 0, "baseline_rss": None, "start_rss": None,
                           "last_rss": None, "heartbeat": time.time(), "started": time.time()}
             mgr.active = {"id": job["id"], "run_dir": str(tmp_path), "pid": sleeper.pid,
                           "diag": JobDiagnostics(3.5, False), "estimate": Estimate(job["settings"], 1)}

@@ -66,7 +66,8 @@ def _fit(page, rect, text, size):
         for wider in (0, 0.25):
             room = pymupdf.Rect(rect.x0, rect.y0, min(page.rect.x1 - 2, max(rect.x1, rect.x1 + wider * rect.width)),
                                 rect.y1 + size)
-            if page.insert_textbox(room, text, fontsize=size, **font) >= 0:
+            # (no room: the box of a damaged page can lie past the page's edge)
+            if not room.is_empty and page.insert_textbox(room, text, fontsize=size, **font) >= 0:
                 return
         size *= 0.85
     page.insert_text((rect.x0, rect.y1 - 1), text, fontsize=2, **font)

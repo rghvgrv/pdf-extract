@@ -91,6 +91,12 @@ def clean_scan(gray):
     import cv2
     import numpy as np
     done = {}
+    # light text on a dark page: most of it is one dark tone (in a dark photo no tone has that much)
+    tones = np.bincount(gray.ravel(), minlength=256)
+    dark = int(tones.argmax())
+    if dark < 100 and tones[max(0, dark - 12):dark + 13].sum() > 0.6 * gray.size:
+        gray = 255 - gray
+        done["inverted"] = True
     angle = estimate_skew(gray)
     if abs(angle) >= 0.1:
         gray = rotate_image(gray, angle)
@@ -132,7 +138,7 @@ def clean_scan(gray):
 
 
 def ocr_lines(ocr, image):
-    """[(text, confidence, (x0, y0, x1, y1))] from PaddleOCR (3.x or 2.x).
+    """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR.
     image: a file path or a numpy array (greyscale or BGR)."""
     import numpy as np
     if not isinstance(image, str):
@@ -145,26 +151,11 @@ def ocr_lines(ocr, image):
         pts = np.array(poly, dtype=float).reshape(-1, 2)
         return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
 
-    if hasattr(ocr, "predict"):                                          # 3.x
-        for res in ocr.predict(image):
-            data = res if isinstance(res, dict) else getattr(res, "json", None)
-            if not isinstance(data, dict):
-                continue
-            data = data.get("res", data)
-            polys = data.get("rec_polys")
-            if polys is None or len(polys) == 0:
-                polys = data.get("rec_boxes") if data.get(
-                    "rec_boxes") is not None else []
-            for text, score, poly in zip(data.get("rec_texts") or [], data.get("rec_scores") or [], polys):
-                if str(text).strip():
-                    lines.append(
-                        (fix_chars(str(text)), float(score), box(poly)))
-    else:                                                                # 2.x
-        for page in ocr.ocr(image, cls=True) or []:
-            for poly, (text, score) in page or []:
-                if str(text).strip():
-                    lines.append(
-                        (fix_chars(str(text)), float(score), box(poly)))
+    # without its turned-line check, which would hide that a page is upside down
+    res = ocr(image, use_cls=False)
+    for text, score, poly in zip(res.txts or (), res.scores or (), res.boxes if res.boxes is not None else ()):
+        if text.strip():
+            lines.append((fix_chars(text), float(score), box(poly)))
     return lines
 
 
@@ -172,6 +163,12 @@ def mean_confidence(lines):
     """Character-weighted mean OCR confidence, or None."""
     chars = sum(len(t) for t, _, _ in lines)
     return round(sum(s * len(t) for t, s, _ in lines) / chars, 3) if chars else None
+
+
+def is_vertical(line):
+    """The line's box is upright: text turned by 90 degrees."""
+    text, _, (x0, y0, x1, y1) = line
+    return len(text) > 2 and y1 - y0 > 1.5 * (x1 - x0)
 
 
 def best_rotation(ocr, gray):
@@ -185,9 +182,12 @@ def best_rotation(ocr, gray):
     scores = {}
     for k in range(4):
         lines = ocr_lines(ocr, np.ascontiguousarray(np.rot90(small, k)))
-        scores[k] = sum(s * len(t) for t, s, _ in lines)
+        scores[k] = sum(ln[1] * len(ln[0]) for ln in lines if not is_vertical(ln))
     best = max(scores, key=scores.get)
     return best if best and scores[best] > 1.2 * scores[0] else 0
+
+
+HARDLY_READ = "hardly any text could be read"
 
 
 def clean_page(page, out, ocr, font, run):
@@ -211,7 +211,8 @@ def clean_page(page, out, ocr, font, run):
         try:
             lines = ocr_lines(ocr, image)
             conf = mean_confidence(lines)
-            if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3:
+            if conf is None or conf < SCAN_ROTATION_RETRY or len(lines) < 3 or \
+                    sum(map(is_vertical, lines)) > 0.5 * len(lines):
                 turns = best_rotation(ocr, image)
                 if turns:                        # sideways / upside-down scan
                     image, done2 = clean_scan(
@@ -236,7 +237,7 @@ def clean_page(page, out, ocr, font, run):
             r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
             vertical = r.height > 1.5 * r.width and len(text) > 2
             if vertical and score < SCAN_LOW_CONFIDENCE:
-                # PaddleOCR reads text running bottom to top upside down: once more, turned the other way
+                # OCR reads text running bottom to top upside down: once more, turned the other way
                 crop = image[max(0, int(y0)):max(0, int(y1) + 1), max(0, int(x0)):max(0, int(x1) + 1)]
                 try:
                     again = ocr_lines(ocr, np.ascontiguousarray(np.rot90(crop, -1))) if crop.size else []
@@ -271,16 +272,24 @@ def clean_page(page, out, ocr, font, run):
         if share >= SCAN_DROPPED_SHARE:
             entry["toCheck"] = [f"{plural(len(dropped), 'unreadable OCR line')} left out "
                                 f"({share:.0%} of the text read)"]
+        # letters the OCR does not know (handwriting, another script) come out as dots and blanks, with a
+        # high score: far fewer letters than the boxes have room for
+        level = [(t, x1 - x0, y1 - y0) for t, _, (x0, y0, x1, y1) in lines if x1 - x0 > 5 * (y1 - y0)]
+        room = sum(w / h for _, w, h in level)
+        if room and sum(c.isalnum() for t, _, _ in level for c in t) < 0.5 * room:
+            entry.setdefault("toCheck", []).append(HARDLY_READ)
         if unread:
             entry.setdefault("toCheck", []).append(f"{plural(unread, 'line')} of vertical text not read reliably")
     else:
         entry.update(ocrLines=0, ocrConfidence=None)
+        if ocr is not None and (np.asarray(image) < 128).mean() > 0.001:
+            entry["toCheck"] = [HARDLY_READ]
     return entry
 
 
 def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
     """A copy of the PDF in which every scanned page is cleaned and carries an
-    invisible PaddleOCR text layer (like OCRmyPDF). Docling reads that layer
+    invisible OCR text layer (like OCRmyPDF). Docling reads that layer
     as text; its own OCR only fills gaps. Returns (path, report per page)."""
     if not scanned or not settings.clean_scans:
         return pdf_path, []

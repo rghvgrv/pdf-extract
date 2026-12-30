@@ -70,7 +70,7 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         spare = (found - words) & (own - Counter(tokenize(strip_markdown((picture_md or {}).get(n, "")))))
         scan = scans.get(n)
         source = "text layer" if n not in scanned else \
-            ("PaddleOCR (cleaned scan)" if scan and scan.get(
+            ("RapidOCR (cleaned scan)" if scan and scan.get(
                 "ocrLines") else "Docling OCR")
         if n in scanned:      # compared with our own OCR text: that would only measure OCR against OCR
             source += " - not measurable: text comes from OCR"
@@ -97,9 +97,10 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
             to_check.append({"what": f"table {i} (page {page_range([t['page'], t['pageEnd']])})",
                              "why": "; ".join(t["flags"]) or "low confidence"})
     for i, (e, c) in enumerate(charts, 1):
-        if c["estimated"]:
+        if c["estimated"] or c.get("source") == "vision":
             to_check.append({"what": f"chart {i} (page {e['page']})",
-                             "why": "values estimated from the axis (no data labels)"})
+                             "why": "values estimated from the axis (no data labels)" if c["estimated"]
+                             else "values read from the picture by the vision model"})
 
     facts_found = None
     if analysis.get("keyFacts"):

@@ -5,19 +5,21 @@ import time
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import pymupdf
 from docling_core.types.doc import PictureItem, TableItem, TextItem
 
-from pdf_extract.config import NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL
+from pdf_extract.config import CHART_KINDS, NOT_CONTENT_LABELS, RECOVER_BELOW_RECALL, TEXT_LAYER_MIN_CHARS
 from pdf_extract.runlog import Run, SEP, log, plural
 from pdf_extract.text import make_unique, page_range, save_json, strip_markdown, word_recall
 from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdown, pdf_facts
-from pdf_extract.geometry import item_rect, walk
+from pdf_extract.figures import is_table_picture
+from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.scans import prepare_scans
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
-from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions,
+from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions, formulas_as_text,
                                 headers_and_footers, hyphen_facts, join_split_paragraphs)
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.output import table_chunks, table_to_markdown
@@ -58,6 +60,26 @@ def save_table(folder, prefix, number, columns, rows, extra):
                "rowCount": len(rows), "data": [dict(zip(columns, r)) for r in rows]})
 
 
+def sideways(page):
+    """The clockwise turn (0, 90, 180, 270) that sets the page's text upright: 0 unless nearly all
+    of it runs one other way."""
+    chars = Counter()
+    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]:
+        for line in block.get("lines", []):
+            chars[tuple(round(v) for v in line["dir"])] += sum(len(s["text"].strip()) for s in line["spans"])
+    (way, n), = chars.most_common(1) or [((1, 0), 0)]
+    if n < TEXT_LAYER_MIN_CHARS or n < 0.9 * sum(chars.values()):
+        return 0
+    return {(0, -1): 90, (-1, 0): 180, (0, 1): 270}.get(way, 0)
+
+
+def repaired_copy(pdf_path, out_path):
+    """A damaged PDF drawn anew: every page with what can still be read of it."""
+    with pymupdf.open(pdf_path) as pdf:
+        Path(out_path).write_bytes(pdf.convert_to_pdf())
+    return out_path
+
+
 def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, should_stop=None):
     """One PDF. on_event / should_stop: see Run; a cancel raises runlog.Cancelled to the caller."""
     run = Run(f"{label}{pdf_path.name}", on_event, should_stop)
@@ -76,11 +98,20 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             turned = [page for page in original if page.rotation]
             for page in turned:
                 page.remove_rotation()
+            # a page set sideways without /Rotate (a wide table on an upright sheet)
+            for page in original:
+                turn = sideways(page)
+                if turn:
+                    page.set_rotation(turn)
+                    page.remove_rotation()
+                    turned += [page] if page not in turned else []
             src = pdf_path
             if turned:
                 src = paths["out"] / "upright.pdf"
                 original.save(src)
                 run.info(f"{plural(len(turned), 'rotated page')} turned upright")
+            damaged = original.is_repaired       # cut off, or its index is broken
+            empty = [p.number + 1 for p in original if damaged and not p.get_text().strip() and not p.get_images()]
             facts = pdf_facts(original, pdf_path, paths["attachments"], run)
         scanned = facts["scannedPages"]
         work_path, scan_report = prepare_scans(src, scanned, paths["out"] / "scans_cleaned.pdf",
@@ -89,7 +120,14 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             settings.docling_ocr == "auto" and bool(scanned))
         run.info(f"Docling OCR {'on' if do_ocr else 'off'}"
                  + (f" ({plural(len(scanned), 'scanned page')})" if scanned else " (every page has text)"))
-        conversion = models.convert(work_path, do_ocr, run)
+        try:
+            conversion = models.convert(work_path, do_ocr, run)
+        except Exception as ex:
+            if not damaged or work_path != pdf_path:
+                raise
+            run.warn(f"Docling cannot read the damaged file ({ex}) - the pages that could be saved are used")
+            src = work_path = repaired_copy(pdf_path, paths["out"] / "repaired.pdf")
+            conversion = models.convert(work_path, do_ocr, run)
         status = getattr(conversion.status, "name", str(conversion.status))
         if status != "SUCCESS":
             run.warn(f"Docling status is {status} - some pages may be missing")
@@ -117,6 +155,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                 text = g["text"] if len(g["text"]) <= 60 else g["text"][:60] + "..."
                 run.info(f"watermark '{text}'" + (f" ({g['lines']} lines)" if g["lines"] > 1 else "")
                          + f" on {plural(len(g['pages']), 'page')} ({', '.join(g['signals'])})")
+            formulas = formulas_as_text(doc)
             compounds, restore = hyphen_facts(pdf)
             changed = clean_docling_text(doc, restore)
             furniture, furniture_rects, moved = headers_and_footers(
@@ -289,8 +328,29 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                                       analysis, markdown, set(scanned), settings, picture_md)
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
+            quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it"}
+                                   for e in entries if e["status"] == "ok" and not e["chart"]
+                                   and e["kind"] in CHART_KINDS | {"chart"}]
+            for e, item in zip(entries, pictures):
+                n, r = item_rect(item, doc)
+                if e["status"] == "ok" and is_table_picture(item) and not any(
+                        p["page"] == n and p["bbox"] and overlap_share(p["bbox"], r) >= 0.3 for t in tables for p in t["parts"]):
+                    quality["toCheck"].append({"what": f"{e['file']} (page {n})",
+                                               "why": "a table kept as a picture: its rows and columns were not read"})
+            if damaged:
+                quality["toCheck"].append({"what": "damaged file", "why": "it had to be repaired to be read" + (
+                    f"; nothing readable on {'page' if len(empty) == 1 else 'pages'} {', '.join(map(str, empty))}" if empty else "")})
+            if scanned:
+                quality["toCheck"].append({"what": f"scanned {'page' if len(scanned) == 1 else 'pages'} {page_range(scanned)}",
+                                           "why": "text and tables read by OCR: raised digits lose their place "
+                                                  "(10² is read as 102), check the numbers that matter"})
             quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'"}
                                    for n, text in wm.doubtful]
+            quality["toCheck"] += [{"what": f"chart {i} (page {e['page']})", "why": f"{plural(c['pointsNotRead'], 'point')} "
+                                    "past the end of the numbered axis not in the data"}
+                                   for i, (e, c) in enumerate(charts, 1) if c.get("pointsNotRead")]
+            quality["toCheck"] += [{"what": f"page {n}", "why": f"{plural(k, 'formula')} kept as plain text: "
+                                    "fractions, powers and indices are not marked"} for n, k in sorted(formulas.items())]
             save_json(paths["out"] / "analysis.json", analysis)
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"
@@ -367,7 +427,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                        "vision": settings.vision_model if settings.vision else None,
                        "pictureClassifier": models.classifier_ok,
                        "tableStructure": settings.vision_model if settings.table_llm != "off" else None,
-                       "ocr": None if models.ocr_unavailable else "PaddleOCR"},
+                       "ocr": None if models.ocr_unavailable else "RapidOCR"},
         },
     }
     save_json(paths["out"] / "document.json", result)

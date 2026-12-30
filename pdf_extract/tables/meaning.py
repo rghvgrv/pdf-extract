@@ -195,6 +195,10 @@ def decide_meaning(grid, fills, hsegs=()):
                    or _label_like(re.sub(rf"\b(?:{period})\b", "", c.text, flags=re.I))
                    for c in rows[r])
 
+    def mostly_names(r):            # one name can hold a number ("params ×10[6]"); none is one
+        return headerish(r) or (len(rows[r]) >= 5 and not any(cell_type(c.text) in ("number", "date") for c in rows[r])
+                                and sum(_label_like(c.text) for c in rows[r]) >= 0.8 * len(rows[r]))
+
     # header rows: spans, then styling, then the cells themselves
     header, how = 0, None
     if title < nr:
@@ -221,7 +225,10 @@ def decide_meaning(grid, fills, hsegs=()):
     style_rows = 0
     for k in range(3):
         r = title + k
-        if r >= nr - 1 or not styled_apart(r) or not headerish(r):
+        # short codes ("C1", "P2") are names too, over columns of numbers
+        codes = r < nr - 1 and len(rows[r]) >= 2 and all(cell_type(c.text) == "text" for c in rows[r]) and all(
+            cell_type(c.text) in ("number", "date", "empty") for q in range(r + 1, nr) for c in rows[q])
+        if r >= nr - 1 or not styled_apart(r) or not (headerish(r) or codes):
             break
         cs = rows[r]
         # header rows have cells in several columns; one cell is a group label
@@ -254,7 +261,7 @@ def decide_meaning(grid, fills, hsegs=()):
             r = c.row + c.rowspan - 1
             bottoms[r] = max(bottoms.get(r, 0), c.bbox[3])
         k = sum(1 for r in range(title, nr) if bottoms.get(r, y1) <= rules[0] + 2)
-        if header < k <= 3 and title + k < nr and all(headerish(r) for r in range(title, title + k)) \
+        if header < k <= 3 and title + k < nr and all(mostly_names(r) for r in range(title, title + k)) \
                 and any(cell_type(c.text) in ("number", "date") for r in range(title + k, nr) for c in rows[r]):
             header, how = k, "the rule under it"
     if how:
@@ -343,7 +350,8 @@ def decide_meaning(grid, fills, hsegs=()):
     if grid.rows_from == "text lines" and grid.joined_lines:
         evidence.append(f"{plural(grid.joined_lines, 'wrapped line')} joined to their row")
     return {"titleRows": title, "headerRows": header, "layout": layout, "continuations": [],
-            "groups": groups, "evidence": evidence, "uncertain": uncertain}  # groups: {row: level}
+            "groups": groups, "evidence": evidence, "uncertain": uncertain,
+            "headerDrawn": how in ("spans", "the rule under it")}  # groups: {row: level}
 
 
 def grid_rows_text(grid, limit):
@@ -430,6 +438,9 @@ def check_meaning(reply, grid, rules):
                 layout, corrected = "grid", f"layout 'key-value' overruled: {problem}"
                 if not header:      # its 0 meant "a field list has no header": the rules' header stands
                     title, header = rules["titleRows"], rules["headerRows"]
+        if rules.get("headerDrawn") and title + header < rules["titleRows"] + rules["headerRows"]:
+            title, header = rules["titleRows"], rules["headerRows"]
+            corrected = corrected or "fewer header rows overruled: the PDF draws the header's end"
         cont = []
         for v in reply.get("continuationRows") or []:
             m = re.search(r"\d+", str(v))

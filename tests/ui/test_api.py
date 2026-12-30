@@ -155,3 +155,15 @@ def test_setup_check(client, ollama_stub, monkeypatch, fake_memory):
     assert any("ollama serve" in w for w in r["warnings"])
     assert set(r["system"]) >= {"os", "cpu_name", "cores", "threads", "ram_total_gb", "ram_available_gb",
                                 "gpus", "nvidia", "disk_free_gb", "on_battery"}
+
+
+@pytest.mark.parametrize("scans, shown", [([], b"upright"), ([{"rotatedQuarterTurns": 0}], b"upright"),
+                                          ([{"rotatedQuarterTurns": 1}], b"scans_cleaned")])
+def test_the_viewer_gets_the_pages_as_the_run_turned_them(client, tmp_path, scans, shown):
+    folder = tmp_path / "run"
+    folder.mkdir()
+    for name in ("upright", "scans_cleaned"):
+        (folder / f"{name}.pdf").write_bytes(name.encode())
+    (folder / "document.json").write_text(json.dumps({"scans": scans}))
+    client.app.state.store.insert({"id": "j", "filename": "a.pdf", "status": "done", "output_dir": str(folder)})
+    assert client.get("/api/jobs/j/pdf").content == shown

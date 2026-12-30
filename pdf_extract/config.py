@@ -17,12 +17,6 @@ INPUT_FOLDER = HERE / "Doc"
 # Paste the full path between the quotes; keep the r in front (backslashes stay as typed).
 INPUT_PDF = r"D:\PythonProjects\PDF_Extract\Doc\table_structures_test.pdf"
 OUTPUT_ROOT = HERE / "output"
-# PaddleOCR language code: en, de, fr, es, it...
-DEFAULT_LANGUAGE = "en"
-# oneDNN (MKL-DNN) CPU acceleration in PaddleOCR. Off: PaddlePaddle 3.x with the new
-# PIR executor fails on it ("ConvertPirAttribute2RuntimeAttribute not support").
-# Slower on CPU but correct; turn on only with a Paddle build where it works.
-PADDLE_ONEDNN = False
 
 # ---- Ollama models ----
 TEXT_MODEL = "qwen2.5:7b"
@@ -103,6 +97,7 @@ BACKGROUND_MIN_CHILD_CHARS = 300
 CHART_KINDS = {"bar_chart", "stacked_bar_chart", "line_chart", "pie_chart",
                "scatter_plot", "scatter_chart", "box_plot", "heatmap", "other_chart"}
 SPECIAL_KINDS = {"logo", "signature", "stamp", "qr_code", "bar_code"}
+DIAGRAM_KINDS = {"flow_chart", "engineering_drawing", "electrical_diagram", "cad_drawing"}
 
 # ---- Signatures ----
 # A picture (or freehand drawing / ink annotation) is a signature when a
@@ -170,12 +165,11 @@ PUNCT = ".,;:!?()[]{}\"'«»„“”‘’"
 
 @dataclass
 class Settings:
-    language: str = DEFAULT_LANGUAGE
     docling_ocr: str = DOCLING_OCR    # auto / on / off
-    # paddle = clean + PaddleOCR layer; docling = Docling OCR
+    # paddle = clean + our OCR layer (PP-OCR models, run by RapidOCR); docling = Docling OCR
     scan_ocr: str = "paddle"
     clean_scans: bool = True
-    ocr: bool = True                  # PaddleOCR on pictures
+    ocr: bool = True                  # OCR on pictures
     vision: bool = True
     llm: bool = True
     full_analysis: bool = True

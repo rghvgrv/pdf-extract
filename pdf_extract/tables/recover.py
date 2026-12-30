@@ -66,13 +66,24 @@ def include_header_above(page, box, wm, fills=None, hsegs=()):
 
 
 
-def text_tables(page, wm, fills, covered=()):
+def not_tabular(block):
+    """Lines in aligned pieces that are no table: running text set in columns, or the
+    authors of a paper side by side (a line of e-mail addresses)."""
+    pieces = [[" ".join(w.text for w in ws) for _, _, ws in phrases(ln)] for ln in block]
+    if any(len(ps) >= 2 and all("@" in p for p in ps) for ps in pieces):
+        return True
+    counts = [len(p.split()) for ps in pieces for p in ps]
+    return sum(counts) / len(counts) >= 4
+
+
+def text_tables(page, wm, fills, covered=(), figures=()):
     """Areas of a page whose lines are laid out in aligned columns (3+ pieces
     of text a line, at the same places) - tables without a full grid that
     Docling took for text or a picture. Lines with one piece between them
     (wrapped cells, a group heading) belong to the table; a table already
-    found (covered) ends one. [Rect]"""
-    lines = text_lines(table_words(page, page.rect, wm, fills))
+    found (covered) ends one. Labels inside figures are not looked at. [Rect]"""
+    lines = text_lines([w for w in table_words(page, page.rect, wm, fills) if not any(
+        f.contains(pymupdf.Point((w.rect.x0 + w.rect.x1) / 2, (w.rect.y0 + w.rect.y1) / 2)) for f in figures)])
     blocks, cur, pending = [], [], []
     for ln in lines:
         y0, y1 = _line_box(ln)
@@ -100,7 +111,7 @@ def text_tables(page, wm, fills, covered=()):
     out = []
     for b in blocks:
         rows = [ln for ln in b if len(phrases(ln)) >= 3]
-        if len(rows) < 3:
+        if len(rows) < 3 or not_tabular(b):
             continue
         # columns: places where a piece of text starts, ends or is centred in half the rows
         edges = Counter(k for ln in rows for k in {round(x / 4) for a, z, _ in phrases(ln) for x in (a, z, (a + z) / 2)})

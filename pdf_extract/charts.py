@@ -39,6 +39,8 @@ def chart_table(chart):
             v = value(values[i]) if i < len(values) else None
             row.append("" if v is None else str(v))
         rows.append(row)
+    if len(series) > 1 and count > 2 and len({tuple(r[k] for r in rows) for k in range(1, len(columns))}) == 1:
+        return None             # the same values for every series: made up, not read
     return columns, rows
 
 
@@ -131,28 +133,30 @@ def _pie_chart(drawings, words):
                 pts += [(it[1].x, it[1].y), (it[2].x, it[2].y)]
             elif it[0] == "c":
                 pts += [bez(*it[1:5], k / 32) for k in range(33)]
-        slices.append((_colour(fill), pts))
+        # (each piece's own area seen from the centre is summed below: an outline's pieces can be
+        # listed in any direction)
+        slices.append((_colour(fill), pts, [[(it[1].x, it[1].y), (it[2].x, it[2].y)] if it[0] == "l" else
+                                            [bez(*it[1:5], k / 32) for k in range(33)]
+                                            for it in d["items"] if it[0] in ("l", "c")]))
     if len(slices) < 2:
         return None
-    centre, n = Counter(q for _, pts in slices for q in {(round(x), round(y)) for x, y in pts}).most_common(1)[0]
-    slices = [(c, pts) for c, pts in slices if centre in {(round(x), round(y)) for x, y in pts}]
+    centre, n = Counter(q for _, pts, _ in slices for q in {(round(x), round(y)) for x, y in pts}).most_common(1)[0]
+    slices = [s_ for s_ in slices if centre in {(round(x), round(y)) for x, y in s_[1]}]
     if n < 2 or len(slices) < 2:
         return None
-    cx, cy = (sum(x for _, pts in slices for x, y in pts if (round(x), round(y)) == centre) /
-              sum(1 for _, pts in slices for x, y in pts if (round(x), round(y)) == centre),
-              sum(y for _, pts in slices for x, y in pts if (round(x), round(y)) == centre) /
-              sum(1 for _, pts in slices for x, y in pts if (round(x), round(y)) == centre))
-    radius = max(math.hypot(x - cx, y - cy) for _, pts in slices for x, y in pts)
+    mid = [(x, y) for _, pts, _ in slices for x, y in pts if (round(x), round(y)) == centre]
+    cx, cy = sum(x for x, _ in mid) / len(mid), sum(y for _, y in mid) / len(mid)
+    radius = max(math.hypot(x - cx, y - cy) for _, pts, _ in slices for x, y in pts)
     if radius < 15:
         return None                              # round markers, not a pie
-    areas = [abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2
-             for _, pts in slices]
+    areas = [abs(sum((x0 - cx) * (y1 - cy) - (x1 - cx) * (y0 - cy) for piece in pieces
+                     for (x0, y0), (x1, y1) in zip(piece, piece[1:]))) / 2 for _, _, pieces in slices]
     if not 0.9 <= sum(areas) / (math.pi * radius ** 2) <= 1.1:
         return None                              # not a whole circle cut into slices
     labels = _chart_phrases([(r, t) for r, t in words])
     names_, printed = [], []
     circle = pymupdf.Rect(cx - radius, cy - radius, cx + radius, cy + radius)
-    for (col, pts), share in zip(slices, areas):
+    for (col, pts, _), share in zip(slices, areas):
         rim = [(x, y) for x, y in pts if math.hypot(x - cx, y - cy) > 0.9 * radius]
         ux, uy = sum(x - cx for x, _ in rim), sum(y - cy for _, y in rim)
         norm = math.hypot(ux, uy) or 1
@@ -174,11 +178,8 @@ def _pie_chart(drawings, words):
             "source": "vector", "columns": make_unique(columns), "rows": rows_}
 
 
-def _bar_chart(drawings, words, xl, yl, xs, ys):
-    """Bars drawn as filled rectangles on a value axis: each bar's value from
-    its ends (a stacked piece: top minus bottom), its category from the label
-    under (or beside) it, its series from its colour."""
-    labels = _chart_phrases(words)
+def _bar_rects(drawings, labels):
+    """[(colour, Rect)] of the filled rectangles that can be bars."""
     bars = []
     for d in drawings:
         fill = d.get("fill")
@@ -194,6 +195,15 @@ def _bar_chart(drawings, words, xl, yl, xs, ys):
                     (q.y0 + q.y1) / 2 - (r.y0 + r.y1) / 2) <= 4 for q, _ in labels):
                 continue                         # a legend sample
             bars.append((_colour(fill), r))
+    return bars
+
+
+def _bar_chart(drawings, words, xl, yl, xs, ys):
+    """Bars drawn as filled rectangles on a value axis: each bar's value from
+    its ends (a stacked piece: top minus bottom), its category from the label
+    under (or beside) it, its series from its colour."""
+    labels = _chart_phrases(words)
+    bars = _bar_rects(drawings, labels)
     if len(bars) < 2:
         return None
 
@@ -215,6 +225,10 @@ def _bar_chart(drawings, words, xl, yl, xs, ys):
         vals = [v for _, v in axis]
         base = position(fit, 0 if min(vals) <= 0 <= max(vals) else min(vals))
         spans = [(r.y0, r.y1) if vertical else (r.x0, r.x1) for _, r in bars]
+        # an axis that does not print its 0 ("2, 4, 6..."): the edge most bars stand on, if that is 0
+        foot, on = Counter(round(hi if vertical else lo, 1) for lo, hi in spans).most_common(1)[0]
+        if min(vals) > 0 and on >= 0.5 * len(bars) and abs(value(fit, foot)) <= 0.1 * abs(vals[1] - vals[0]):
+            base = foot
         n = sum(anchored(lo, hi, base, spans[:k] + spans[k + 1:]) for k, (lo, hi) in enumerate(spans))
         if n >= 0.8 * len(bars) and (best is None or n > best[0]):
             best = (n, vertical, fit, base, axis)
@@ -235,13 +249,19 @@ def _bar_chart(drawings, words, xl, yl, xs, ys):
     # categories: labels on the first line under the bars (or in the column left of them)
     if vertical:
         cand = [(q, t) for q, t in labels if base - 1 <= q.y0 <= base + 20]
+        if all(any(q == a for a, _ in axis) for q, _ in cand):      # bars below zero: the names stand under the axis' end
+            low = max([r.y1 for _, r in bars] + [(q.y0 + q.y1) / 2 for q, _ in axis])
+            cand = [(q, t) for q, t in labels if low - 1 <= q.y0 <= low + 20]
         first = min((q.y0 for q, _ in cand), default=0)
         cats = sorted([(q, t) for q, t in cand if q.y0 <= first + 2], key=lambda x: x[0].x0)
         centre = lambda q: (q.x0 + q.x1) / 2
         under = [(q, t) for q, t in labels if first + 8 <= q.y0 <= first + 25]
         cat_title = under[0][1] if under else ""
     else:
-        cand = [(q, t) for q, t in labels if base - 60 <= q.x1 <= base + 1 and not CHART_NUMBER_RE.fullmatch(t)]
+        names = [(q, t) for q, t in labels if not CHART_NUMBER_RE.fullmatch(t)]
+        low = min([r.x0 for _, r in bars] + [(q.x0 + q.x1) / 2 for q, _ in axis])
+        cand = [(q, t) for q, t in names if base - 60 <= q.x1 <= base + 1] or \
+               [(q, t) for q, t in names if low - 60 <= q.x1 <= low + 1]
         cats = sorted(cand, key=lambda x: x[0].y0)
         centre = lambda q: (q.y0 + q.y1) / 2
         cat_title = ""
@@ -251,6 +271,9 @@ def _bar_chart(drawings, words, xl, yl, xs, ys):
     cats = [(q, t) for q, t in cats if not any(q == a for a, _ in axis) and lo <= centre(q) <= hi]
     if not cats:
         return None
+    # a range set on two lines ("0.6-" over "0.7")
+    cats = [(q, t + next((n for a, n in words if t[-1] in "-–—−" and abs(centre(a) - centre(q)) <= 6
+                          and q.y1 - 4 <= a.y0 <= q.y1 + 10 and a.y0 > q.y0 + 2), "")) for q, t in cats]
     colours = list(dict.fromkeys(c for c, _ in bars))
     table = {}
     for col, r in bars:
@@ -278,7 +301,12 @@ def vector_charts(page, rect):
     if any(overlap_share(pymupdf.Rect(i["bbox"]), rect) >= 0.5 for i in page.get_image_info()):
         return []                                # a picture of a chart: for the vision model
     limit = 0.5 * page.rect.get_area()
-    every = [d for d in page.get_drawings() if d["rect"].get_area() < limit]
+    # white areas and clip boxes are not seen: they must not join two charts side by side
+    every, backgrounds = [], []
+    for d in page.get_drawings():
+        if d["rect"].get_area() < limit:
+            seen = any(c is not None and not _is_white(c) for c in (d.get("fill"), d.get("color")))
+            every.append(d) if seen else backgrounds.append(pymupdf.Rect(d["rect"]))
 
     def join(a, b):                              # a | b, also for a line's rect (no area)
         return pymupdf.Rect(min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1))
@@ -309,31 +337,57 @@ def vector_charts(page, rect):
         else:
             parts.append([pymupdf.Rect(d["rect"]), [d]])
     charts = []
-    for box, _ in sorted(parts, key=lambda g: (g[0].y0, g[0].x0)):
+
+    def read(box):
         if box.width < 30 or box.height < 30:
-            continue                             # a legend sample, a rule, a marker
+            return False                         # a legend sample, a rule, a marker
         area = box + (-70, -30, 110, 40)          # room for axis labels, legend, the top tick
+        for other, _ in parts:                    # but not into a chart beside it: its legend is its own
+            if other.width < 30 or other.height < 30 or \
+                    min(other.y1, box.y1) - max(other.y0, box.y0) < 0.3 * min(other.height, box.height):
+                continue
+            if other.x0 >= box.x1:
+                area.x1 = min(area.x1, max(box.x1, other.x0 - 25))      # 25: the other's own axis labels
+            elif other.x1 <= box.x0:
+                area.x0 = max(area.x0, other.x1)
         # (Rect.contains is False for a line's rect, which has no area)
-        chart = vector_chart(page, area, drawings=[d for d in every if touches(d["rect"], area, 0) and (
+        chart = vector_chart(page, area, box=box, drawings=[d for d in every if touches(d["rect"], area, 0) and (
             (box.x0 <= d["rect"].x0 and d["rect"].x1 <= box.x1 and box.y0 <= d["rect"].y0 and d["rect"].y1 <= box.y1)
             or (d["rect"].width <= 16 and d["rect"].height <= 16))])
-        if chart:
-            # its own title: a "Figure 3. ..." line right above it
-            strip = pymupdf.Rect(page.rect.x0, box.y0 - 45, page.rect.x1, box.y0 + 1)
-            above = [(box.y0 - r.y1, t) for r, t in _chart_phrases(
-                [(pymupdf.Rect(w[:4]), w[4]) for w in page.get_text("words", clip=strip)])
-                if r.y1 <= box.y0 + 1 and r.x0 < box.x1 and r.x1 > box.x0 and CAPTION_START_RE.match(t)]
-            chart.update(bbox=[round(v, 1) for v in box], title=min(above)[1] if above else "")
-            charts.append(chart)
-    return charts
+        if not chart:
+            return False
+        # its own title: a "Figure 3. ..." line right above it
+        strip = pymupdf.Rect(page.rect.x0, box.y0 - 45, page.rect.x1, box.y0 + 1)
+        above = [(box.y0 - r.y1, t) for r, t in _chart_phrases(
+            [(pymupdf.Rect(w[:4]), w[4]) for w in page.get_text("words", clip=strip)])
+            if r.y1 <= box.y0 + 1 and r.x0 < box.x1 and r.x1 > box.x0 and CAPTION_START_RE.match(t)]
+        chart.update(bbox=[round(v, 1) for v in box], title=min(above)[1] if above else "")
+        charts.append(chart)
+        return True
+    unread = [box for box, _ in parts if not read(box)]
+    # parts that do not touch but lie on one invisible background (a line, a fan and their tick
+    # marks): one chart, when none of them is a chart of its own
+    for back in sorted(backgrounds, key=lambda r: r.get_area()):
+        on = [b for b in unread if overlap_share(b + (-1, -1, 1, 1), back) >= 0.9 and b.width <= back.width + 2]
+        if len(on) < 2 or any(overlap_share(c["bbox"], back) >= 0.5 for c in charts):
+            continue
+        whole = pymupdf.Rect(min(b.x0 for b in on), min(b.y0 for b in on), max(b.x1 for b in on), max(b.y1 for b in on))
+        rest = [p for p in parts if not any(p[0] == b for b in on)]
+        parts, before = rest + [[whole, []]], parts
+        if read(whole):
+            unread = [b for b in unread if b not in on]
+        else:
+            parts = before
+    return sorted(charts, key=lambda c: (c["bbox"][1], c["bbox"][0]))
 
 
-def vector_chart(page, rect, drawings=None):
+def vector_chart(page, rect, drawings=None, box=None):
     """Data of a chart drawn as vectors in rect: a pie (shares of its slices),
     bars (on a value axis), or a line / scatter chart (both axes from their
     numeric tick labels, each series from its markers or else the corners of
     its line), series named from the legend. None if rect holds no such chart
-    (a photo, a picture of a chart: those are for the vision model)."""
+    (a photo, a picture of a chart: those are for the vision model). box: the chart's own
+    drawings, when others may stand beside it."""
     rect = pymupdf.Rect(rect)
     if any(overlap_share(pymupdf.Rect(i["bbox"]), rect) >= 0.5 for i in page.get_image_info()):
         return None                              # a picture of a chart: for the vision model
@@ -351,7 +405,11 @@ def vector_chart(page, rect, drawings=None):
     if pie:
         return pie
 
-    def groups(key, near):                      # labels in one row (x axis) or one column (y axis)
+    # the tick labels of this chart, not of one beside it: under its box, or beside it
+    in_x = [(r, v) for r, v in nums if box is None or box.x0 - 8 <= (r.x0 + r.x1) / 2 <= box.x1 + 8]
+    in_y = [(r, v) for r, v in nums if box is None or box.y0 - 8 <= (r.y0 + r.y1) / 2 <= box.y1 + 8]
+
+    def groups(nums, key, near):                # labels in one row (x axis) or one column (y axis)
         out = []
         for r, v in sorted(nums, key=lambda x: key(x[0])):
             if out and abs(key(r) - key(out[-1][-1][0])) <= near:
@@ -359,14 +417,19 @@ def vector_chart(page, rect, drawings=None):
             else:
                 out.append([(r, v)])
         return [g for g in out if len({v for _, v in g}) >= 3]
-    rows = groups(lambda r: (r.y0 + r.y1) / 2, 2)
-    cols = groups(lambda r: r.x1, 2)            # y labels are right-aligned
+    rows = groups(in_x, lambda r: (r.y0 + r.y1) / 2, 2)
+    cols = groups(in_y, lambda r: r.x1, 2)            # y labels are right-aligned
     xl = max(rows, key=lambda g: (g[0][0].y0, len(g))) if rows else []    # the lowest row: the x axis
-    yl = min(cols, key=lambda g: (g[0][0].x1, -len(g))) if cols else []   # the leftmost column: the y axis
     # a label sits by its tick mark or grid line: the line is the exact position
     straight = [(it[1], it[2]) for d in drawings for it in d["items"] if it[0] == "l"]
     h_at = [a.y for a, b in straight if abs(a.y - b.y) < 0.3]
     v_at = [a.x for a, b in straight if abs(a.x - b.x) < 0.3]
+    # labels with tick marks to their left stand inside the plot ("2024", "2025" naming the
+    # panels of a figure): not a scale
+    ticks_at = [(a.y, max(a.x, b.x)) for a, b in straight if abs(a.y - b.y) < 0.3 and 1 < abs(a.x - b.x) <= 15]
+    cols = [g for g in cols if sum(1 for y, x in ticks_at if x <= min(r.x0 for r, _ in g) + 1
+                                   and g[0][0].y0 - 2 <= y <= g[-1][0].y1 + 2) < 3]
+    yl = min(cols, key=lambda g: (g[0][0].x1, -len(g))) if cols else []   # the leftmost column: the y axis
 
     def snap(pos, lines):
         near = [q for q in lines if abs(q - pos) <= 3]
@@ -381,33 +444,77 @@ def vector_chart(page, rect, drawings=None):
         return {**bars, "ticks": ticks}
     if not xs or not ys:
         return None
+    feet = Counter(round(r.y1) for _, r in _bar_rects(drawings, _chart_phrases(words)))
+    if feet and feet.most_common(1)[0][1] >= 2:
+        return None                             # bars that could not be read: not a line chart
     px0, px1 = min((r.x0 + r.x1) / 2 for r, _ in xl), max((r.x0 + r.x1) / 2 for r, _ in xl)
     py0, py1 = min((r.y0 + r.y1) / 2 for r, _ in yl), max((r.y0 + r.y1) / 2 for r, _ in yl)
-    plot = pymupdf.Rect(px0, py0, px1, py1) + (-3, -3, 3, 3)
+    # the axes go on past their last tick labels, by up to half a step
+    x_line = [v for a, b in straight if abs(a.y - b.y) < 0.3 and abs(a.x - b.x) >= 0.5 * (px1 - px0) for v in (a.x, b.x)]
+    y_line = [v for a, b in straight if abs(a.x - b.x) < 0.3 and abs(a.y - b.y) >= 0.5 * (py1 - py0) for v in (a.y, b.y)]
+    dx, dy = (px1 - px0) / (len(xl) - 1) / 2, (py1 - py0) / (len(yl) - 1) / 2
+    plot = pymupdf.Rect(max(px0 - dx, min(x_line + [px0])), max(py0 - dy, min(y_line + [py0])),
+                        min(px1 + dx, max(x_line + [px1])), min(py1 + dy, max(y_line + [py1]))) + (-3, -3, 3, 3)
     texts = [(r, t) for r, t in words if not CHART_NUMBER_RE.fullmatch(t)]
 
     colour = _colour
-    markers, segments = {}, {}
+
+    def legend_label(d):                        # the words right of a short level line: a legend sample
+        r = d["rect"]
+        if not (5 <= r.width <= 40 and r.height <= 1 and all(it[0] == "l" for it in d["items"])):
+            return ""
+        words_ = [(q, t) for q, t in texts if abs((q.y0 + q.y1) / 2 - r.y0) <= 4 and q.x0 >= r.x1]
+        out, end = [], r.x1 + 12
+        for q, t in sorted(words_, key=lambda w: w[0].x0):
+            if q.x0 > end:
+                break
+            out.append(t)
+            end = q.x1 + 4
+        return " ".join(out)
+    samples = [(d, name) for d in drawings for name in [legend_label(d)] if name]
+    # dots of a legend inside the plot: one under the other, in several colours, a word right of each
+    dots = {}
     for d in drawings:
+        r = d["rect"]
+        name = [t for q, t in sorted(texts, key=lambda w: w[0].x0) if 0 < q.x0 - r.x1 <= 15
+                and abs((q.y0 + q.y1) / 2 - (r.y0 + r.y1) / 2) <= 4] if d.get("fill") and max(r.width, r.height) <= 8 else []
+        if name:
+            dots.setdefault(round((r.x0 + r.x1) / 2), []).append((d, " ".join(name)))
+    for group in dots.values():
+        if len({colour(d.get("fill")) for d, _ in group}) == len(group) >= 2:
+            samples += group
+    markers, segments, outside = {}, {}, 0
+    for d in drawings:
+        if any(d is s_ for s_, _ in samples):
+            continue
         col = colour(d.get("fill") or d.get("color"))
+        style = (col, round(d.get("width") or 0, 1), d.get("dashes") or "")    # a thin and a bold line: two series
         if col is None or (d.get("fill") and _is_white(d["fill"])):
             continue
+        ls = [it for it in d["items"] if it[0] == "l"]
+        # one line drawn on and on, not all level or upright: its level parts are data too
+        curve = len(ls) >= 2 and all(abs(p[2].x - q[1].x) + abs(p[2].y - q[1].y) < 0.5 for p, q in zip(ls, ls[1:])) \
+            and any(abs(p.x - q.x) >= 0.5 and abs(p.y - q.y) >= 0.5 for _, p, q in ls)
         for it in d["items"]:
             if it[0] == "l":
                 a, b = it[1], it[2]
                 if not (plot.contains(a) and plot.contains(b)):
                     continue
-                if abs(a.x - b.x) < 0.5 or abs(a.y - b.y) < 0.5:
+                if not curve and (abs(a.x - b.x) < 0.5 or abs(a.y - b.y) < 0.5):
                     # an axis, grid line or tick: straight across or a short stub
                     if abs(a.x - b.x) + abs(a.y - b.y) > 0.3 * min(plot.width, plot.height) or \
                             abs(a.x - b.x) + abs(a.y - b.y) < 4:
                         continue
-                segments.setdefault(col, []).extend([(a.x, a.y), (b.x, b.y)])
+                segments.setdefault(style, []).extend([(a.x, a.y), (b.x, b.y)])
             elif it[0] in ("re", "qu", "c"):
                 r = pymupdf.Rect(it[1] if it[0] == "re" else it[1].rect if it[0] == "qu" else d["rect"])
-                if 0.5 <= r.width <= 8 and 0.5 <= r.height <= 8 and plot.contains(r.tl + (r.br - r.tl) / 2):
+                small = 0.5 <= r.width <= 8 and 0.5 <= r.height <= 8
+                if small and box is not None and box.contains(r) and not plot.contains(r.tl + (r.br - r.tl) / 2) \
+                        and it is d["items"][0] and r.y0 >= plot.y0 and r.y1 <= plot.y1:
+                    outside += 1                # level with the axis, past its end ("Longer run")
+                if small and plot.contains(r.tl + (r.br - r.tl) / 2):
                     # a marker drawn twice (fill + outline, one clipped at the axis): the whole one
-                    same = [q for q in markers.get(col, []) if q.intersects(r)]
+                    same = [q for q in markers.get(col, []) if overlap_share(q, r) >= 0.5]
                     if not same:
                         markers.setdefault(col, []).append(r)
                     elif r.get_area() > same[0].get_area():
@@ -425,15 +532,20 @@ def vector_chart(page, rect, drawings=None):
                 out.append(q)
         return out
     series = []
-    for col in list(markers) + [c for c in segments if c not in markers]:
+    for key in list(markers) + [c for c in segments if c[0] not in markers]:
+        col = key if key in markers else key[0]
         points = dedupe([((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) for r in markers.get(col, [])]
-                        or segments.get(col, []))
-        if len(points) < 2:
-            continue
+                        or segments.get(key, []))
+        if len(points) < 2 or (key not in markers and len({round(x) for x, _ in points}) == 1 or
+                               key not in markers and len({round(x) for x, _ in points}) <= 2
+                               and len({round(y) for _, y in points}) == 2 and len(points) >= 3):
+            continue                            # (the corners of a frame: the legend's box)
         # the series' name: legend text just right of a sample of its colour outside
         # the points, else nothing
-        name = ""
-        for d in drawings:
+        same = {n for d, n in samples if colour(d.get("color") or d.get("fill")) == col}
+        styled = {n for d, n in samples if (colour(d.get("color")), round(d.get("width") or 0, 1), d.get("dashes") or "") == key}
+        name = min(styled or same) if len(styled or same) == 1 else ""
+        for d in drawings if not name else ():
             if colour(d.get("fill") or d.get("color")) == col and area.contains(d["rect"]) \
                     and not plot.contains(d["rect"]):
                 label = [t for r, t in texts if 0 <= r.x0 - d["rect"].x1 <= 12 and abs(
@@ -447,9 +559,16 @@ def vector_chart(page, rect, drawings=None):
         return None
     below = [(r, t) for r, t in texts if max(r2.y1 for r2, _ in xl) - 1 <= r.y0 <= max(r2.y1 for r2, _ in xl) + 20
              and r.x0 < plot.x1 and r.x1 > plot.x0]
-    x_title = " ".join(t for r, t in below if r.y0 <= min(r2.y0 for r2, _ in below) + 2)  # the line under the labels
-    y_title = " ".join(t for r, t in texts if r.x1 <= min(r2.x0 for r2, _ in yl) + 1
-                       and plot.y0 - 10 <= (r.y0 + r.y1) / 2 <= plot.y1 + 10)
+    below = [(r, t) for r, t in below if r.y0 <= min(r2.y0 for r2, _ in below) + 2]
+    x_title = " ".join(t for _, t in below)     # the line under the labels
+    if below and max(r.x1 for r, _ in below) - min(r.x0 for r, _ in below) > 0.8 * plot.width:
+        x_title = ""                            # a heading or text line, not an axis title
+    beside = [(r, t) for r, t in texts if r.x1 <= min(r2.x0 for r2, _ in yl) + 1
+              and plot.y0 - 10 <= (r.y0 + r.y1) / 2 <= plot.y1 + 10]
+    turned = sorted(((r, t) for r, t in beside if r.height > 1.2 * r.width and len(t) >= 3), key=lambda w: -w[0].y1)
+    if min(r.x0 for r, _ in yl) > (plot.x0 + plot.x1) / 2:
+        beside = []                             # the scale is on the right: these words are in the plot
+    y_title = " ".join(t for _, t in turned or beside)      # words set upwards, else any beside the axis
 
     def decimals(labels):
         return max((len(t.split(".")[1]) if "." in t else 0) for t in labels)
@@ -472,4 +591,5 @@ def vector_chart(page, rect, drawings=None):
     kind = "scatter" if all(s_["markers"] for s_ in series) and not segments else "line"
     return {"chartType": kind, "xAxis": x_title, "yAxis": y_title, "unit": "", "estimated": False,
             "source": "vector", "columns": columns, "rows": rows_, "ticks": ticks,
+            **({"pointsNotRead": outside} if outside else {}),
             "axes": {"x": "log" if xs[2] else "linear", "y": "log" if ys[2] else "linear"}}

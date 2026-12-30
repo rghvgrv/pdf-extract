@@ -64,6 +64,20 @@ def clean_docling_text(doc, restore):
     return changed
 
 
+def formulas_as_text(doc):
+    """Docling finds formulas but leaves them out of the markdown ("formula-not-decoded"): their
+    PDF characters are put in as plain text. Returns {page: how many}."""
+    pages = {}
+    for item in list(doc.texts):
+        if item.label != DocItemLabel.FORMULA or item.text or not (item.orig or "").strip():
+            continue
+        doc.insert_text(sibling=item, label=DocItemLabel.TEXT, text=fix_chars(item.orig).strip(),
+                        prov=item.prov[0] if item.prov else None)
+        pages[page_of(item)] = pages.get(page_of(item), 0) + 1
+        doc.delete_items(node_items=[item])
+    return pages
+
+
 def fill_empty_pages(doc, pdf, wm, scanned, run):
     """A page with a text layer for which Docling returned nothing in the body
     would be lost: its words go in as text items, in reading order after the
@@ -245,20 +259,32 @@ def column_order(doc):
     done = []
     for page, on in nodes.items():
         width = doc.pages[page].size.width
-        reach, gaps = None, []
+
+        def column_gaps(rects):
+            reach, gaps = None, []
+            for r in sorted(rects, key=lambda r: r.x0):
+                if reach is not None and r.x0 > reach + 4:
+                    gaps.append((r.x0 - reach, (reach + r.x0) / 2))
+                reach = r.x1 if reach is None else max(reach, r.x1)
+            return [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
         # the gap between the columns, from the narrow items that are not headings (a centred
-        # title over both columns crosses it, in a band of its own)
-        for r in sorted((r for _, node, r, _, _ in on if r.width < 0.55 * width and getattr(node, "label", None)
-                         not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)), key=lambda r: r.x0):
-            if reach is not None and r.x0 > reach + 4:
-                gaps.append((r.x0 - reach, (reach + r.x0) / 2))
-            reach = r.x1 if reach is None else max(reach, r.x1)
-        gaps = [g for g in gaps if 0.3 * width < g[1] < 0.7 * width]
+        # title over both columns crosses it, in a band of its own); if there is none, from the
+        # paragraphs alone (a paper's authors are centred over both columns too)
+        narrow = [(r, longest) for _, node, r, _, longest in on if r.width < 0.55 * width and
+                  getattr(node, "label", None) not in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)]
+        gaps = column_gaps([r for r, _ in narrow]) or column_gaps([r for r, longest in narrow if longest >= 80])
         if not gaps:
             continue
         g = max(gaps)[1]
         left = [n for n in on if n[2].x1 <= g]
         right = [n for n in on if n[2].x0 >= g]
+        # three and more columns: every gap that leaves prose on both of its sides
+        edges = [0] + sorted(x for _, x in gaps) + [width]
+        columns = [[n for n in on if a <= n[2].x0 and n[2].x1 <= b] for a, b in zip(edges, edges[1:])]
+        if len(gaps) >= 2 and all(sum(n[3] for n in c) >= 200 and max((n[4] for n in c), default=0) >= 80 for c in columns):
+            g, left, right = edges[1], columns[0], [n for c in columns[1:] for n in c]
+        else:
+            columns = None
         if any(sum(n[3] for n in side) < 200 or max(n[4] for n in side) < 80 for side in (left, right) if side) \
                 or not left or not right:
             continue                              # no two columns of prose: not a column layout
@@ -276,13 +302,14 @@ def column_order(doc):
                 and abs(r.x0 - x_left) <= 3 and below and min(below) - r.y1 <= 3 * h \
                 and any(m[2].y1 <= r.y0 for m in right) \
                 and not any(m[2].y0 < r.y1 + h and m[2].y1 > r.y0 - h for m in right)
-        across = sorted((n for n in on if n[2].x0 < g < n[2].x1 or (n in left and heads_band(n))),
+        across = sorted((n for n in on if any(n[2].x0 < x < n[2].x1 for x in (edges[1:-1] if columns else [g]))
+                         or (n in left and heads_band(n))),
                         key=lambda n: n[2].y0)
         left = [n for n in left if n not in across]
         order, top = [], float("-inf")
         for cut in across + [None]:
             bottom = cut[2].y0 if cut else float("inf")
-            for side in (left, right):
+            for side in ([left] + columns[1:] if columns else (left, right)):
                 order += sorted((n for n in side if top <= n[2].y0 < bottom), key=lambda n: n[2].y0)
             if cut:
                 order.append(cut)
