@@ -12,7 +12,12 @@ from pdf_extract.watermarks import region_text
 # ======================================================================
 
 def in_text(value, text):
-    """Is the value in the text (both normalized)? Spacing, punctuation, currency and thousands
+    """Is the value in the text (both normalized)? See find_text."""
+    return next(find_text(value, text), None) is not None
+
+
+def find_text(value, text):
+    """Every place of the value in the text (both normalized), as matches. Spacing, punctuation, currency and thousands
     separators and zeros at the end may differ (1,250.00, 1.250,00 or 1250), but it must not be a
     part of a longer number or word ("123" is not in "2026-01-23" or "$5,123"), and a percentage
     must be one in the text too."""
@@ -26,7 +31,7 @@ def in_text(value, text):
     points = {m.start(1) for m in re.finditer(r"(?<![\d.])\d+(\.)\d+(?!\.?\d)", value)}      # not in 31.12.2026
     chars = [(m[1], m[2], m.start(1)) for m in re.finditer(r"([\W_]*)([^\W_])", value)]
     if not chars:
-        return value in text
+        return re.finditer(re.escape(value), text) if value else iter(())
     pattern = last = ""
     for sep, c, at in chars:
         if last.isdigit() and c.isdigit() and not sep:      # 1234567 = 1,234,567 = 12,34,567
@@ -44,7 +49,7 @@ def in_text(value, text):
         after = (r"0*" if re.search(r"\d\.\d+[\W_]*$", value) else "") + r"(?:[.,]00?)?(?!\d|[.,]\d)"
         if re.search(r"%\s*$", value):
             after += r"\s*(?:%|per ?cent\b|pct\b|prozent\b)"
-    return re.search(before + pattern + after, text) is not None
+    return re.finditer(before + pattern + after, text)
 
 
 def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,

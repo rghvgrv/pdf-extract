@@ -31,6 +31,7 @@ from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip,
 from pdf_extract.markdown import image_markdown, join_pages, page_markdowns, text_chunks
 from pdf_extract.analysis import analyse
 from pdf_extract.accuracy import accuracy_report
+from pdf_extract.ai_score import ai_score
 from pdf_extract.rebuild import rebuild_and_compare, text_items
 
 
@@ -331,6 +332,9 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             picture_md = {n: "\n\n".join(image_markdown(e) for e in entries if e["page"] == n) for n in pages_md}
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
                                       analysis, markdown, set(scanned), settings, picture_md)
+            quality["aiScore"], doubts = ai_score(analysis, pages_md, entries, "\n".join(
+                [str(v) for v in facts["properties"].values() if v] + [o["title"] for o in facts["outline"]]))
+            quality["toCheck"] += doubts
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
             quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it"}
@@ -360,6 +364,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"
                             if quality["keyFactsFoundInText"] is not None else "")
+                         + (f", AI score {quality['aiScore']['score']}%" if (quality["aiScore"] or {}).get("checked") else "")
                          + f", {plural(len(quality['toCheck']), 'item')} to check")
             for c in quality["toCheck"]:
                 run.warn(f"check {c['what']}: {c['why']}")
@@ -449,6 +454,9 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         f"   found         {len(tables)} tables, {len(charts)} charts, {counts['ok']} images, "
         f"{plural(len(signatures), 'signature')}")
     log(f"   text kept     {quality['textRetention'] if quality['textRetention'] is not None else '-'}%")
+    if (quality["aiScore"] or {}).get("checked"):
+        ai = quality["aiScore"]
+        log(f"   AI score      {ai['score']}% ({ai['confirmed']} of {ai['checked']} numbers, names and key facts confirmed in the PDF)")
     if scan_report:
         confs = [s["ocrConfidence"]
                  for s in scan_report if s.get("ocrConfidence") is not None]

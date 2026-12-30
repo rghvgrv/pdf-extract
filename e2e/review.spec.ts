@@ -127,6 +127,20 @@ test("Quality numbers on screen match document.json exactly", async ({ page }) =
   await expect(page.getByTestId("current-page")).toContainText(`Page ${q.pages.length} /`);
 });
 
+test("The AI score is shown with what the PDF does not confirm, and only when there is AI output", async ({ page }) => {
+  await page.goto(`/jobs/${job}/quality`);
+  await expect(page.getByTestId("q-text")).toBeVisible();
+  await expect(page.getByTestId("q-ai")).toHaveCount(0);                       // a quick run: no AI
+  await page.route(`**/api/jobs/${job}/document`, (route) => route.fulfill({ json: { ...doc,
+    keyFacts: [{ field: "Phone", value: "Pune", foundInText: true, problem: "value in the PDF, but not beside this label" }],
+    quality: { ...doc.quality, keyFactsFoundInText: 100, aiScore: { score: 75, checked: 4, confirmed: 3,
+      summary: { checked: 3, confirmed: 3, notConfirmed: [] }, keyFacts: { checked: 1, confirmed: 0, notConfirmed: ["Phone: Pune"] } } } } }));
+  await page.reload();
+  await expect(page.getByTestId("q-ai")).toHaveText("75 %");
+  await expect(page.getByTestId("ai-score").locator("tbody tr")).toHaveText(["Summary3 of 3-", "Key facts0 of 1Phone: Pune"]);
+  await expect(page.getByRole("cell", { name: "value in the PDF, but not beside this label" })).toBeVisible();
+});
+
 test("Pages are highlighted below the threshold stored with the run", async ({ page }) => {
   const [first, second, ...rest] = doc.quality.pages;
   let stored: number | undefined;

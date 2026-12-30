@@ -24,6 +24,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 - **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer, vertical text included. A page that cannot be cleaned keeps its original; that, and a page where much of the OCR was unreadable, is listed under `quality.toCheck`.
 - **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
 - **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
+- **AI score** (runs with a summary or picture descriptions): the share of the numbers, names and key facts written by the models that the PDF confirms. A key fact needs its value *and* its label beside it, and a ticked box if it has one. No model is asked. It does not say whether a sentence draws the right conclusion or leaves something out.
 
 ## Requirements
 
@@ -181,6 +182,7 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 | `pdf_extract/markdown.py` | document.md |
 | `pdf_extract/analysis.py` | summary and key facts with the text model |
 | `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
+| `pdf_extract/ai_score.py` | AI score: numbers, names and key facts of the models looked up in the PDF |
 | `pdf_extract/rebuild.py` | `rebuilt.pdf` from the extracted data, and its page-by-page comparison with the original |
 | `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |
 
@@ -201,9 +203,10 @@ Explainer site: https://rghvgrv.github.io/pdf-extract/ (source `arch/site/index.
 ```bash
 uv run python test_extract_pdfs.py                                   # regression checks, prints "all checks passed"
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
+uv run python evaluate_answers.py output/<run>/Doc_table_structures_test   # question answering, needs Ollama
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers; `tests/test_checkboxes.py` ticks in table cells, squares that are no checkboxes, blanks drawn as lines, fillable forms. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers; `tests/test_checkboxes.py` ticks in table cells, squares that are no checkboxes, blanks drawn as lines, fillable forms. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_ai_score.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention). `evaluate_answers.py` asks `rag/ask.py` 20 questions about the same PDF, 6 of which it does not answer: last run 11 of 14 right answers, 4 of 6 right refusals, so 75 %. None of the 5 wrong answers was flagged by the number check.
 
 ## Known limits
 

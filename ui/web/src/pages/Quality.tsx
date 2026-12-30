@@ -6,9 +6,11 @@ import PdfViewer, { PdfViewerHandle } from "../PdfViewer";
 import { Doc, tableBoxes } from "./Results";
 
 interface PageQ { page: number; source: string; words: number; retention: number | null; ocrConfidence?: number | null }
+interface AiPart { checked: number; confirmed: number; notConfirmed: string[] }
+interface AiScore { score: number | null; checked: number; confirmed: number; summary?: AiPart; keyFacts?: AiPart; pictures?: AiPart }
 interface Quality { textRetention: number | null; pageCheckRetention?: number; pages: PageQ[];
-  keyFactsFoundInText?: number | null; toCheck: { what: string; why: string }[] }
-interface QDoc extends Doc { quality: Quality; keyFacts?: { field: string; value: string; foundInText?: boolean }[];
+  aiScore?: AiScore | null; keyFactsFoundInText?: number | null; toCheck: { what: string; why: string }[] }
+interface QDoc extends Doc { quality: Quality; keyFacts?: { field: string; value: string; foundInText?: boolean; problem?: string | null }[];
   file: { fileName: string; pageCount: number } }
 
 const checkPct = (q: Quality) => q.pageCheckRetention ?? 90;   // runs before the field was stored used 90
@@ -21,6 +23,17 @@ function target(what: string) {
   const c = what.match(/^chart \d+ \(page (\d+)/) || what.match(/^page (\d+)/);
   return c ? { page: Number(c[1]) } : null;
 }
+
+const AI_NOTE = "Share of the numbers, names and key facts written by the AI that the PDF confirms. A key fact needs its "
+  + "value and its label beside it. Whether a sentence is well concluded, or leaves something out, is not measured.";
+// [part, confirmed of checked, what was not confirmed], only the parts this run has
+function aiRows(ai?: AiScore | null) {
+  const parts: [string, AiPart | undefined][] = [["Summary", ai?.summary], ["Key facts", ai?.keyFacts], ["Picture descriptions", ai?.pictures]];
+  return parts.flatMap(([name, p]) => (p ? [[name, p.checked ? `${p.confirmed} of ${p.checked}` : "nothing to check",
+    p.notConfirmed.join("; ") || "-"]] : []));
+}
+
+const factNote = (f: { foundInText?: boolean; problem?: string | null }) => f.problem ?? (f.foundInText ? "found" : "not found");
 
 function summary(doc: QDoc) {
   const q = doc.quality;
@@ -82,6 +95,7 @@ export default function QualityPage() {
             <div className="tile"><strong data-testid="q-text">{pct(q.textRetention)}</strong><span>text kept</span></div>
             <div className="tile"><strong data-testid="q-check">{q.toCheck.length}</strong><span>to check</span></div>
             <div className="tile"><strong data-testid="q-low">{rated ? low.length : "-"}</strong><span>low-confidence tables</span></div>
+            {q.aiScore && <div className="tile"><strong data-testid="q-ai">{pct(q.aiScore.score)}</strong><span>AI score</span></div>}
           </div>
 
           <h2>Text kept per page</h2>
@@ -121,12 +135,20 @@ export default function QualityPage() {
             </>
           ) : <p className="muted">{doc.tables.length ? "Not rated." : "No tables."}</p>}
 
+          {q.aiScore && <>
+            <h2>AI score: {pct(q.aiScore.score)}</h2>
+            <p className="muted small">{AI_NOTE}</p>
+            <table className="grid" data-testid="ai-score"><thead><tr><th>Part</th><th>Confirmed</th><th>Not confirmed</th></tr></thead>
+              <tbody>{aiRows(q.aiScore).map((r) => <tr key={r[0]}>{r.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
+            </table>
+          </>}
+
           {facts.length > 0 && <>
             <h2>Key facts ({q.keyFactsFoundInText} % found in the text)</h2>
             <table className="grid"><thead><tr><th>Field</th><th>Value</th><th>In the text</th></tr></thead>
               <tbody>{facts.map((f, i) => (
                 <tr key={i}><td>{f.field}</td><td>{f.value}</td>
-                  <td className={f.foundInText ? "ok-text" : "warn-text"}>{f.foundInText ? "found" : "not found"}</td></tr>))}</tbody>
+                  <td className={f.foundInText && !f.problem ? "ok-text" : "warn-text"}>{factNote(f)}</td></tr>))}</tbody>
             </table>
           </>}
 
@@ -163,11 +185,12 @@ table{border-collapse:collapse;width:100%;margin:.4rem 0 1rem}td,th{border:1px s
 <h1>Quality report: ${esc(doc.file.fileName)}</h1>
 <p class="muted">Docling pipeline · ${doc.file.pageCount} pages · from document.json</p>
 <div class="tiles"><div class="tile"><b>${esc(pct(q.textRetention))}</b>text kept</div>
-<div class="tile"><b>${q.toCheck.length}</b>to check</div><div class="tile"><b>${rated ? low.length : "-"}</b>low-confidence tables</div></div>
+<div class="tile"><b>${q.toCheck.length}</b>to check</div><div class="tile"><b>${rated ? low.length : "-"}</b>low-confidence tables</div>${q.aiScore ? `<div class="tile"><b>${esc(pct(q.aiScore.score))}</b>AI score</div>` : ""}</div>
 <h2>Text kept per page</h2><table><tr><th>Page</th><th>Source</th><th>Words</th><th>Text kept</th></tr>${rows(pages)}</table>
 <h2>To check (${q.toCheck.length})</h2>${q.toCheck.length ? `<ul>${q.toCheck.map((c) => `<li><b>${esc(c.what)}</b>: ${esc(c.why)}</li>`).join("")}</ul>` : "<p>Nothing to check.</p>"}
 <h2>Tables by confidence</h2>${rated ? `<p>high ${conf.high} · medium ${conf.medium} · low ${conf.low}</p>${low.length ? `<ul>${low.map((t) => `<li>Table ${t.tableNumber} (page ${esc(t.pages)}): ${esc((t.flags ?? []).join("; ") || "low confidence")}</li>`).join("")}</ul>` : ""}` : `<p class="muted">Not rated.</p>`}
-${facts.length ? `<h2>Key facts (${q.keyFactsFoundInText} % found in the text)</h2><table><tr><th>Field</th><th>Value</th><th>In the text</th></tr>${rows(facts.map((f) => [esc(f.field), esc(f.value), f.foundInText ? "found" : "not found"]))}</table>` : ""}
+${q.aiScore ? `<h2>AI score: ${esc(pct(q.aiScore.score))}</h2><p class="muted">${esc(AI_NOTE)}</p><table><tr><th>Part</th><th>Confirmed</th><th>Not confirmed</th></tr>${rows(aiRows(q.aiScore).map((r) => r.map(esc)))}</table>` : ""}
+${facts.length ? `<h2>Key facts (${q.keyFactsFoundInText} % found in the text)</h2><table><tr><th>Field</th><th>Value</th><th>In the text</th></tr>${rows(facts.map((f) => [esc(f.field), esc(f.value), esc(factNote(f))]))}</table>` : ""}
 ${scans.length ? `<h2>Scanned pages</h2><table><tr><th>Page</th><th>Read by</th><th>OCR confidence</th></tr>${rows(scans.map((p) => [p.page, esc(p.source), esc(p.ocrConfidence ?? "-")]))}</table>` : ""}
 </body></html>`;
 }

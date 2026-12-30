@@ -134,7 +134,7 @@
     <div class="step"><span class="n">4</span>Images + charts<small>vector charts read from drawings; OCR, QR; vision model optional</small></div>
     <div class="step"><span class="n">5</span>Markdown<small><code>document.md</code>, contacts, chunks</small></div>
     <div class="step llm"><span class="n">6</span>Analysis<small>qwen2.5:7b summary + key facts (optional)</small></div>
-    <div class="step"><span class="n">7</span>Accuracy<small>words kept per page, table confidence, facts verified, <code>rebuilt.pdf</code></small></div>
+    <div class="step"><span class="n">7</span>Accuracy<small>words kept per page, table confidence, AI score, <code>rebuilt.pdf</code></small></div>
   </div>
   <p class="legend">Dashed box = needs Ollama. Tables (step 3) and pictures (step 4) can also ask the vision model, but only for a few checked integers or picture descriptions.</p>
 
@@ -156,7 +156,7 @@
     <tr><td><code>pdf_extract/tables/</code></td><td>lines → words → grid → meaning → read → output / merge / recover; <code>form.py</code> for payslip-style forms</td><td>~2,400 lines (the heart)</td></tr>
     <tr><td><code>ui/</code></td><td>FastAPI server + React/Vite frontend (<code>dist/</code> committed)</td><td>~1,400 + ~2,300 lines</td></tr>
     <tr><td><code>rag/</code></td><td>embed chunks, search, answer with citation check</td><td>~140 lines</td></tr>
-    <tr><td><code>test_extract_pdfs.py</code>, <code>evaluate_extraction.py</code>, <code>tests/</code>, <code>e2e/</code></td><td>regression checks, scoring against a known PDF, pytest, Playwright</td><td></td></tr>
+    <tr><td><code>test_extract_pdfs.py</code>, <code>evaluate_extraction.py</code>, <code>evaluate_answers.py</code>, <code>tests/</code>, <code>e2e/</code></td><td>regression checks, scoring against a known PDF, 20 questions with known answers, pytest, Playwright</td><td></td></tr>
   </table>
   <p>Dependencies point one way: <code>config</code> / <code>prompts</code> / <code>text</code> at the bottom, <code>tables</code>, <code>images</code>, <code>charts</code> in the middle, <code>pipeline</code> on top, CLI and UI above. No import cycles.</p>
 </section>
@@ -172,7 +172,7 @@
     <tr><td>4</td><td><b>Images + charts.</b> Skip tiny (&lt; 64 px), background, repeated and decorative pictures. Read vector charts from the drawing, charts side by side each on its own. Text: the PDF's own words of a drawn figure, else OCR; QR / barcodes. Then, unless <code>--no-vision</code>, the vision model describes each kept picture and gives raster-chart data.</td><td>Skipping saves both disk and vision calls; vector charts give exact numbers.</td><td>Sending every picture to the model would cost ~3,800 tokens each, including logos and background images.</td><td class="num">≤ ~3,800 per kept picture</td></tr>
     <tr><td>5</td><td><b>Markdown + chunks.</b> Docling's per-page markdown with our tables, chart data and picture descriptions swapped in; <code>text_chunks.jsonl</code> (≤ 2,000 characters, section heading attached) and <code>table_chunks.jsonl</code> (header repeated in every piece).</td><td>Tables chunked apart from text, so a row is never retrieved without its column names.</td><td>Fixed-size chunking cuts tables and sections in the middle.</td><td class="num">0</td></tr>
     <tr><td>6</td><td><b>Analysis.</b> <code>qwen2.5:7b</code> gives title, type, issuer, date, summary, key facts. Long documents are split into page groups (see <a href="#tokens">Tokens</a>).</td><td>Only part where language understanding is needed and nothing can be read from the file.</td><td>Cloud models would be better but break privacy.</td><td class="num">≤ 8,192 × calls</td></tr>
-    <tr><td>7</td><td><b>Accuracy.</b> Share of PDF words found per page, OCR and table confidence, every key fact searched in the text; <code>rebuilt.pdf</code> compared page by page.</td><td>Silent loss is the worst RAG failure; this makes it visible.</td><td>An LLM judge would cost tokens and is not reproducible.</td><td class="num">0</td></tr>
+    <tr><td>7</td><td><b>Accuracy.</b> Share of PDF words found per page, OCR and table confidence, every key fact searched in the text; an <b>AI score</b> for what the models wrote; <code>rebuilt.pdf</code> compared page by page.</td><td>Silent loss is the worst RAG failure; this makes it visible.</td><td>An LLM judge would cost tokens and is not reproducible.</td><td class="num">0</td></tr>
   </table>
 </section>
 
@@ -236,7 +236,7 @@ table:    long side ≤ 1,280 px → (1280 / 28)² ≈ 2,090 image tokens (wide 
     <li><b>One final call</b> (<code>ANALYSIS_PROMPT</code>) whose 6,092-token budget is filled in this order: outline of headings (≤ 1/7), PDF properties / logos / bookmarks (≤ 1/10), part summaries (≤ 35 %), then the start of the document text up to the limit (<code>text.fit_tokens()</code>).</li>
     <li><b>Merge key facts</b> from all calls, removing duplicates and collecting their pages.</li>
     <li><b>If the answer hit the 1,500-token cap</b>, <code>llm.close_cut_json()</code> keeps it up to the last complete value instead of throwing the whole answer away.</li>
-    <li><b>Step 7 checks every key fact</b> against the text and flags those it cannot find.</li>
+    <li><b>Step 7 checks every key fact</b> against the text and flags those it cannot find, or whose label does not stand beside the value.</li>
   </ol>
 
   <h3>5. How many tokens per document</h3>
@@ -346,8 +346,8 @@ elif settings.vision and not tiny:
     <tr><td>4</td><td><b>Refactor guard</b></td><td>run the 3 PDFs before and after, diff the outputs</td><td><code>document.md</code>, <code>tables/</code>, <code>charts/</code>, <code>table_chunks.jsonl</code> must be byte-identical</td><td class="num">~6 min</td></tr>
     <tr><td>5</td><td><b>Self-check in every run</b> (runtime eval)</td><td><code>accuracy.py</code> → <code>document.json → quality</code></td><td>Per page: share of the PDF's words in <code>document.md</code> (watermarks, headers and footers left out), &lt; 90 % → "to check". Low-confidence tables, estimated chart values, OCR confidence &lt; 0.85, key facts not found in the text, scanned pages that failed or lost ≥ 10 % of their OCR text, grey words that could be watermarks, every scanned page, formulas kept as plain text, chart points past the numbered axis: all go to <code>quality.toCheck</code>. A word counts for the page before only if that page did not need it itself, words of picture descriptions never count for another page, <code>123</code> is not found in <code>2026-01-23</code>, nor <code>50%</code> in <code>page 50</code></td><td class="num">seconds</td></tr>
     <tr><td>6</td><td><b>Rebuild round-trip</b></td><td><code>rebuild.py</code> → <code>rebuilt.pdf</code>, <code>rebuild.json</code></td><td>Draws the document again from the extracted data only, then scores words of the original found <em>in place</em> per page, plus ink-difference pictures (red: only in original, blue: only in rebuilt)</td><td class="num">seconds</td></tr>
-    <tr><td>7</td><td><b>LLM guardrails</b> (evals at run time)</td><td><code>tables/meaning.check_meaning()</code>, <code>accuracy.py</code>, <code>rag/ask.check()</code></td><td>Table answer rejected if out of range (title 0–2, header 0–4), if it leaves no data rows, or if a "title" row holds several cells. Key facts verified in the text. RAG: every number in the answer must be in a cited chunk; best score &lt; 0.60 → no answer.</td><td class="num">0</td></tr>
-    <tr><td>8</td><td><b>Browser end-to-end</b> (Playwright)</td><td><code>cd ui/web &amp;&amp; npx playwright test</code></td><td>21 tests on port 8766 with a fresh data folder: quick run reaches 100 % with 29 tables, quality numbers on screen <em>equal</em> <code>document.json</code>, report opens offline, cancel / retry, not-enough-memory paths, Ollama stopped, history delete</td><td class="num">~3 min</td></tr>
+    <tr><td>7</td><td><b>LLM guardrails</b> (evals at run time)</td><td><code>tables/meaning.check_meaning()</code>, <code>accuracy.py</code>, <code>rag/ask.check()</code></td><td>Table answer rejected if out of range (title 0–2, header 0–4), if it leaves no data rows, or if a "title" row holds several cells. Key facts verified in the text. <b>AI score</b> (<code>ai_score.py</code>, no model): share of the numbers and names in the summary and picture descriptions, and of the key facts (value <em>and</em> label beside it, box ticked), that the PDF confirms. RAG: every number in the answer must be in a cited chunk; best score &lt; 0.60 → no answer.</td><td class="num">0</td></tr>
+    <tr><td>8</td><td><b>Browser end-to-end</b> (Playwright)</td><td><code>cd ui/web &amp;&amp; npx playwright test</code></td><td>22 tests on port 8766 with a fresh data folder: quick run reaches 100 % with 29 tables, quality numbers on screen <em>equal</em> <code>document.json</code>, report opens offline, cancel / retry, not-enough-memory paths, Ollama stopped, history delete</td><td class="num">~3 min</td></tr>
   </table>
 
   <h3>The golden numbers (and what each one means)</h3>
@@ -380,8 +380,8 @@ elif settings.vision and not tiny:
     <tr><td>1</td><td>Table rules are tuned on <strong>3 test PDFs</strong> and were then checked by eye on a few others (two research papers, a quarterly financial statement, a central bank report, a tax form, scans); there is no labelled corpus of real documents</td><td>New layouts can break silently except for the retention score</td><td>Build a golden set (30–50 real PDFs, tables checked by hand) and track metrics per commit</td></tr>
     <tr><td>2</td><td><strong>No CI</strong>: every test is run by hand; the pytest suite takes ~30 min</td><td>Regressions are caught only when someone remembers to run them</td><td>CI on push for the 1-minute checks; nightly for pytest + eval</td></tr>
     <tr><td>3</td><td><code>evaluate_extraction.py</code> is <strong>specific to one PDF</strong> (heading regexes, watermark colour <code>0xBBBBBB</code>)</td><td>Cannot score other documents</td><td>A general scorer reading an expected-tables JSON per PDF</td></tr>
-    <tr><td>4</td><td><strong>No RAG evaluation set</strong>: <code>MIN_SCORE = 0.60</code> was set from 6 questions</td><td>Refusal and recall rates unknown</td><td>50+ questions with known answer chunks: recall@5, MRR, answer exact-match, refusal precision</td></tr>
-    <tr><td>5</td><td>LLM output <strong>quality is not scored</strong>: summaries and picture descriptions have no metric; the key-fact check only proves the value appears somewhere</td><td>A right number with a wrong label passes</td><td>Check the field label near the value; sample human review</td></tr>
+    <tr><td>4</td><td><strong>Question answering is right in 15 of 20 cases</strong> (<code>evaluate_answers.py</code>, one PDF): the answer was among the 5 closest chunks for 14 of 14, but 2 were refused (score under <code>MIN_SCORE</code> 0.60), 1 was read from the wrong place, and 2 of 6 questions the PDF does not answer got an answer</td><td>None of the 5 was flagged: the number check only finds invented numbers</td><td>50+ questions over several real PDFs, then set <code>MIN_SCORE</code>; check that the question's own words stand in the cited chunk; a larger answer model</td></tr>
+    <tr><td>5</td><td>The <strong>AI score</strong> looks up numbers, names and labels only: not whether a summary concludes rightly or leaves something out. A label in the model's own words counts as not confirmed, and pictures without text cannot be scored. Measured on 19 earlier runs with planted errors: 94 of 94 changed numbers and 48 of 48 made-up names and amounts caught, 130 of 137 swapped labels</td><td>A wrong conclusion passes; a right fact can be listed to check</td><td>Sample human review of summaries</td></tr>
     <tr><td>6</td><td><strong>Scanned PDFs</strong>: tables fall back to TableFormer cells, or to the OCR words where Docling took a table for a picture; text retention cannot be measured (OCR vs OCR). Raised digits lose their place (10²⁰ is read as 1020) and a lone dash can come out as an empty cell</td><td>The "exact values" promise does not hold for scans. Every scanned page is listed in <code>quality.toCheck</code></td><td>Add a scanned test PDF with known values to the test suite</td></tr>
     <tr><td>7</td><td>Token estimate is a <strong>heuristic</strong>; overflow is only detected after the call</td><td>A rare prompt may still be cut by Ollama</td><td>Use the real Qwen tokenizer for budgeting</td></tr>
     <tr><td>8</td><td><strong>PyMuPDF is AGPL</strong></td><td>Cannot ship in closed-source software as is</td><td>Commercial licence, or swap to pypdfium2 + pdfplumber</td></tr>
@@ -497,7 +497,7 @@ elif settings.vision and not tiny:
           <li>Table answers are cached, so a re-run costs nothing.</li></ul></div>
         <div class="whynot"><h4>Why not</h4><ul>
           <li>Less help on badly broken grids, where a model could guess better than rules.</li>
-          <li>Key-fact check proves the value appears in the text, not that it means what the model says.</li></ul></div>
+          <li>The AI score proves a value stands beside its label, not that a sentence draws the right conclusion.</li></ul></div>
       </div>
       <p class="where">Where: <code>arch/llm-usage.md</code>, <code>pdf_extract/llm.py</code>, <code>tables/meaning.py</code></p>
     </div>
@@ -582,7 +582,7 @@ elif settings.vision and not tiny:
   <details>
     <summary><h3>Why a self-check and a rebuilt PDF on every run?</h3><span class="tag">quality</span></summary>
     <div class="body">
-      <p class="answer">Silent loss is the worst failure for RAG: a missing paragraph is never searched. Each run measures the share of the PDF's words found in the output per page, table confidence, OCR confidence and whether key facts are in the text. It also draws <code>rebuilt.pdf</code> from the extracted data only and compares it with the original page by page.</p>
+      <p class="answer">Silent loss is the worst failure for RAG: a missing paragraph is never searched. Each run measures the share of the PDF's words found in the output per page, table confidence, OCR confidence, whether key facts are in the text, and an AI score: the share of what the models wrote that the PDF confirms. It also draws <code>rebuilt.pdf</code> from the extracted data only and compares it with the original page by page.</p>
       <div class="cols">
         <div class="why"><h4>Why</h4><ul>
           <li>Loss is visible per page, with difference pictures.</li>
@@ -591,7 +591,7 @@ elif settings.vision and not tiny:
           <li>Word retention says words are present, not that they are in the right cell or order; extra words are not counted against it. The rebuild score covers position.</li>
           <li>Scanned pages only get OCR confidence, since their "PDF words" come from OCR too.</li></ul></div>
       </div>
-      <p class="where">Where: <code>pdf_extract/accuracy.py</code>, <code>pdf_extract/rebuild.py</code></p>
+      <p class="where">Where: <code>pdf_extract/accuracy.py</code>, <code>pdf_extract/ai_score.py</code>, <code>pdf_extract/rebuild.py</code></p>
     </div>
   </details>
 
@@ -625,7 +625,7 @@ elif settings.vision and not tiny:
           <li>3B model chosen because 7B often does not fit in memory.</li></ul></div>
         <div class="whynot"><h4>Why not</h4><ul>
           <li>Linear scan: fine for thousands of chunks, not millions. A vector DB is the upgrade path.</li>
-          <li><code>MIN_SCORE</code> was set from 6 test questions; it needs a real question set.</li>
+          <li><code>MIN_SCORE</code> was set from 6 test questions; on 20 others it refused 2 it could have answered and let 2 through that it should have refused.</li>
           <li>The number check catches invented numbers, not a right number with the wrong meaning.</li></ul></div>
       </div>
     </div>
@@ -696,7 +696,7 @@ elif settings.vision and not tiny:
     <tr><td>CPU time</td><td>Minutes per document; two scanned pages took 1 min 52 s without the models</td><td><code>--fast</code>, <code>--no-vision</code>; a GPU would help</td></tr>
     <tr><td>Scanned PDFs</td><td>Core "exact values" rule does not apply to them</td><td>OCR confidence reported, scanned pages listed to check; check those tables by hand</td></tr>
     <tr><td>Single process, one job</td><td>Not a multi-user service</td><td>By design; a queue + workers would be a different product</td></tr>
-    <tr><td>RAG thresholds from tiny samples</td><td><code>MIN_SCORE</code> 0.60 from 6 questions</td><td>Measure on a real question set</td></tr>
+    <tr><td>RAG thresholds from tiny samples</td><td><code>MIN_SCORE</code> 0.60 from 6 questions; 75 % on 20 questions about one PDF</td><td>Measure on a real question set</td></tr>
   </table>
 </section>
 

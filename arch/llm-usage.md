@@ -4,7 +4,7 @@ Two local models run through Ollama. Prompts: `pdf_extract/prompts.py`; calls an
 
 | # | Where (function) | Model | When it runs | What it may decide | What it may **not** do |
 |---|---|---|---|---|---|
-| 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if not found |
+| 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if the value is not found or does not stand beside its label; numbers and names of the summary are looked up too (`ai_score.py`) |
 | 2 | Step 4, `images.process_images()` -> `llm.ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision`; not for a picture already read without a model: a vector chart, a decoded QR / barcode, a logo with OCR text (`images.vision_not_needed()`) | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
 | 3 | Step 3, `tables/read.read_table()` -> `tables/meaning.ask_table_meaning()` | `qwen2.5vl:7b` | only tables the rules are unsure of (`--table-llm auto`, default); every table with `always`; never with `off` or `--no-vision` | how many title rows and header rows, field list or not, which rows are wrapped text | write or change a cell; the answer is a few integers, rejected if it doesn't fit the grid |
 
@@ -25,7 +25,8 @@ flowchart LR
     T --> A
     P -. raster charts only .-> C
     S -. integers, checked .-> V
-    A -. key facts verified .-> Q
+    A -. key facts, numbers, names verified .-> Q
+    P -. descriptions verified .-> Q
 ```
 
 ## Token limits per call
