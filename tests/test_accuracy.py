@@ -46,7 +46,8 @@ def test_the_threshold_is_stored():
     ("123", "no. 41234"), ("12.5", "rate 125"), ("125", "rate 12.5"), ("1234", "1,234.56"), ("art", "the party"),
     ("10, 123", "10 pieces on 2026-01-23"), ("12,5", "Menge 125 Stück"), ("99,9 %", "Quote 999 %"),
     ("1.250,00", "Summe 125000"), ("35", "35,000 pieces"), ("50%", "page 50"), ("12.5%", "rate 12.5"),
-    ("12.5", "rooms 12-5"), ("12.5", "on 12/5"), ("1.000", "1 piece"), ("12.50", "rate 125")])
+    ("12.5", "rooms 12-5"), ("12.5", "on 12/5"), ("1.000", "1 piece"), ("12.50", "rate 125"),
+    ("$12.00", "rate -$12.00"), ("-$12.00", "rate $12.00")])
 def test_a_part_of_another_value_is_not_found(value, text):
     assert report(["x"], {1: text}, [value])[1] == [False]
 

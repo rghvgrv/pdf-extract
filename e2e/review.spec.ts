@@ -139,6 +139,8 @@ test("The AI score is shown with what the PDF does not confirm, and only when th
   await expect(page.getByTestId("q-ai")).toHaveText("75 %");
   await expect(page.getByTestId("ai-score").locator("tbody tr")).toHaveText(["Summary3 of 3-", "Key facts0 of 1Phone: Pune"]);
   await expect(page.getByRole("cell", { name: "value in the PDF, but not beside this label" })).toBeVisible();
+  await expect(page.getByTestId("facts-head")).toHaveText(
+    "Key facts (100 % of the values found in the PDF, 0 of 1 confirmed with their label)");
 });
 
 test("Pages are highlighted below the threshold stored with the run", async ({ page }) => {

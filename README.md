@@ -24,7 +24,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
 - **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer, vertical text included. A page that cannot be cleaned keeps its original; that, and a page where much of the OCR was unreadable, is listed under `quality.toCheck`.
 - **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
 - **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
-- **AI score** (runs with a summary or picture descriptions): the share of the numbers, names and key facts written by the models that the PDF confirms. A key fact needs its value *and* its label beside it, and a ticked box if it has one. No model is asked. It does not say whether a sentence draws the right conclusion or leaves something out.
+- **AI score** (runs with a summary or picture descriptions): the share of the numbers, names and key facts written by the models that the PDF confirms. A key fact needs its value *and* its label beside it, and a ticked box if it has one; a number needs the same sign, and the words of a name must stand together. No model is asked. It does not say whether a sentence draws the right conclusion or leaves something out.
 
 ## Requirements
 

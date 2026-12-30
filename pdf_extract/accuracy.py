@@ -11,12 +11,38 @@ from pdf_extract.watermarks import region_text
 # ACCURACY CHECK
 # ======================================================================
 
-def in_text(value, text):
+# "a credit of $15.00" is right for ($15.00) in the PDF: the word says it, not the sign
+SIGN_IN_WORDS = re.compile(r"\b(?:credit|refund|loss|lost|discount|deduct|decreas|declin|reduc|drop|fell|fall|down|"
+                           r"negative|minus|below|under|less|sav)", re.I)
+
+
+def in_text(value, text, sign=True):
     """Is the value in the text (both normalized)? See find_text."""
-    return next(find_text(value, text), None) is not None
+    return next(find_text(value, text, sign), None) is not None
 
 
-def find_text(value, text):
+def number_sign(text, start, end):
+    """-1, 1, or 0 (cannot tell) for the number at text[start:end]. Negative: -12, −$12, $-12, 12.00-
+    and an amount in brackets, (12.00), in a cell, after a colon or a number: in a sentence, "the net pay
+    ($12.00)", it can be an aside. A hyphen in 5-10, INV-001 or "- 12" is no minus."""
+    before, after = text[max(0, start - 12):start], text[end:end + 3]
+    if re.search(r"(?:^|[\s|(:;,$€£₹])[-−][$€£₹]?$", before) or re.match(r"[-−](?![\w$€£₹])", after):
+        return -1
+    if re.search(r"\(\s*[$€£₹]?$", before) and re.match(r"\s*%?\s*\)", after):
+        amount = re.search(r"[$€£₹]$", before) or re.search(r"[.,]\d\d?\d?$", text[start:end])
+        return -1 if amount and re.search(r"(?:^|[|:\d%])\s*\(\s*[$€£₹]?$", before) else 0
+    return 1
+
+
+def find_text(value, text, sign=True):
+    """The places of the value in the text (see places). sign: a number must have the same sign there,
+    when both can be told: $12.00 is not -$12.00."""
+    number = re.fullmatch(r"[^\w]*(\d(?:[\d.,' ]*\d)?)\W*", value) if sign else None
+    own = number_sign(value, *number.span(1)) if number else 0
+    return (m for m in places(value, text) if not own or number_sign(text, m.start(), m.end()) in (0, own))
+
+
+def places(value, text):
     """Every place of the value in the text (both normalized), as matches. Spacing, punctuation, currency and thousands
     separators and zeros at the end may differ (1,250.00, 1.250,00 or 1250), but it must not be a
     part of a longer number or word ("123" is not in "2026-01-23" or "$5,123"), and a percentage
@@ -113,8 +139,9 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         for f in analysis["keyFacts"]:
             value = normalize_text(f["value"])
             parts = [p.strip() for p in re.split(r"[,;]\s+", value) if p.strip()]   # "4,812.07" stays whole
-            f["foundInText"] = in_text(value, plain) or \
-                (len(parts) > 1 and all(in_text(p, plain) for p in parts))  # a list of a table column's values
+            sign = not SIGN_IN_WORDS.search(f["field"])
+            f["foundInText"] = in_text(value, plain, sign) or \
+                (len(parts) > 1 and all(in_text(p, plain, sign) for p in parts))  # a list of a table column's values
         missing = [f for f in analysis["keyFacts"] if not f["foundInText"]]
         facts_found = round(
             (1 - len(missing) / len(analysis["keyFacts"])) * 100, 2)

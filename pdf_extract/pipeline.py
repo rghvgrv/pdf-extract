@@ -330,10 +330,12 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         # ---------------- 7. ACCURACY ----------------
         with run.step("7/7 ACCURACY CHECK") as notes:
             picture_md = {n: "\n\n".join(image_markdown(e) for e in entries if e["page"] == n) for n in pages_md}
+            # the text model was given these too (analysis.py)
+            properties = "\n".join([f"{k}: {v}" for k, v in facts["properties"].items() if v]
+                                   + [f"bookmark: {o['title']}" for o in facts["outline"]])
             quality = accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, charts,
-                                      analysis, markdown, set(scanned), settings, picture_md)
-            quality["aiScore"], doubts = ai_score(analysis, pages_md, entries, "\n".join(
-                [str(v) for v in facts["properties"].values() if v] + [o["title"] for o in facts["outline"]]))
+                                      analysis, f"{markdown}\n\n{properties}", set(scanned), settings, picture_md)
+            quality["aiScore"], doubts = ai_score(analysis, pages_md, entries, properties)
             quality["toCheck"] += doubts
             quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
                                    for s in scan_report for why in s.get("toCheck", [])]
