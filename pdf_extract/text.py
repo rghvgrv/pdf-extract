@@ -25,6 +25,8 @@ CHAR_FIXES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "
               "\uf0fb": "✗", "\uf0fd": "☒", "\uf0fe": "☑"}  # Wingdings ballot marks
 MATH_FONT_RE = re.compile(r"Ma?thSy|MathSymbol|CMSY", re.I)
 UNIT_END_RE = re.compile(r"(?:^|[/(·\s])(?:[kcmdnµμ]?m|ft|in|s|sec)$")
+# (a character with no letter, NUL for one, is nothing to read, and a CSV file cannot hold it)
+CHAR_FIXES.update({chr(c): "" for c in (*range(9), 11, 12, *range(14, 32), 127)})
 CHAR_FIX_RE = re.compile("|".join(map(re.escape, CHAR_FIXES)))
 # 4+ single letters separated by single spaces: "R E P O R T"
 LETTER_SPACED_RE = re.compile(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?!\S)")

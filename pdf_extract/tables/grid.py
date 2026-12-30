@@ -223,7 +223,11 @@ def build_grid(box, words, segs, cols=None):
     ty0, ty1 = min(w.rect.y0 for w in words), max(w.rect.y1 for w in words)
 
     def cuts_text_h(y, a, b):           # only text in the line's own x-range counts
-        return any(w.rect.y0 + 1.5 < y < w.rect.y1 - 1.5 and w.rect.x1 > a and w.rect.x0 < b for w in words)
+        # the box of a word read by OCR is taller than its letters: a line along the table may touch
+        # its margin (a short one there is an underline)
+        margin = 0.2 if b - a > 0.6 * box.width else 0
+        return any(w.rect.y0 + max(1.5, margin * w.rect.height) < y < w.rect.y1 - max(1.5, margin * w.rect.height)
+                   and w.rect.x1 > a and w.rect.x0 < b for w in words)
 
     def cuts_text_v(x, a, b):           # clearly through a word, not just touching it
         return any(crosses(w.rect.x0, w.rect.x1, x) and w.rect.y1 > a and w.rect.y0 < b for w in words)
@@ -261,7 +265,13 @@ def build_grid(box, words, segs, cols=None):
         kinds = {x: "page before" for x in cols[1:]}
     for x, width, crossing in ([] if cols else whitespace_gaps(lines, x_left, x_right)):
         # a gap with a drawn line in it is that line's boundary, not a second one
-        if any(x - width / 2 - 2 <= c <= x + width / 2 + 2 for c in col_x):
+        if any(x - width / 2 - 2 <= c <= x + width / 2 + 2 for c in inner_v):
+            continue
+        # "☑ Yes  ☐ No" in one drawn cell: every text after the gap is one more box to tick
+        end = min((c for c in [*inner_v, x_right] if c > x), default=x_right)
+        after = [min(ws, key=lambda w: w.rect.x0) for ln in lines
+                 for ws in [[w for w in ln if x <= (w.rect.x0 + w.rect.x1) / 2 < end]] if ws]
+        if inner_v and after and all(w.text[0] in "☐☑☒" for w in after):
             continue
         if not inner_v or (crossing == 0 and width >= 2 * TABLE_COL_GAP):
             col_x.append(x)

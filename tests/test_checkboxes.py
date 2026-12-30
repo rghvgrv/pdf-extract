@@ -7,12 +7,14 @@ import pymupdf
 import pytest
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument, ProvenanceItem, Size
 
-from pdf_extract.checkboxes import check_boxes, form_fields, page_lines, place_fields
+from pdf_extract.checkboxes import blank_lines, check_boxes, form_fields, page_lines, place_fields, scan_marks
 from pdf_extract.config import Settings
 from pdf_extract.facts import form_fields_markdown
 from pdf_extract.models import Models
 from pdf_extract.pipeline import process_pdf
+from pdf_extract.tables.grid import build_grid
 from pdf_extract.tables.lines import collect_segments
+from pdf_extract.tables.words import table_words
 
 
 def page():
@@ -122,7 +124,7 @@ class Log:
         pass
 
 
-def place(p, texts):
+def place(p, texts, scans=None):
     """The texts after place_fields, from what Docling read: [(text, box)]."""
     doc = DoclingDocument(name="form")
     doc.add_page(page_no=1, size=Size(width=p.rect.width, height=p.rect.height))
@@ -131,7 +133,7 @@ def place(p, texts):
             page_no=1, charspan=(0, len(text)),
             bbox=BoundingBox(**dict(zip("ltrb", box)), coord_origin=CoordOrigin.TOPLEFT)))
     log = Log()
-    place_fields(doc, p.parent, None, [], log)
+    place_fields(doc, p.parent, None, scans or {}, log)
     return [t.text for t in doc.texts], log
 
 
@@ -155,6 +157,61 @@ def test_a_field_far_from_its_label(x, text):
         put(p, 60, y, label)
         typed(p, label, x, y, value, 170)
     assert place(p, [("Full name: City: Jane Roe Oslo", (60, 90, x + 40, 133))])[0] == [text]
+
+
+def test_blanks_drawn_as_lines():
+    """A line to write on is a blank in its sentence; an underline, a table's border and a rule are not."""
+    p = page()
+    put(p, 60, 100, "I,")
+    p.draw_line((72, 102), (180, 102))
+    put(p, 184, 100, "of")
+    p.draw_line((196, 102), (300, 102))
+    put(p, 304, 100, "agree.")
+    put(p, 60, 140, "Underlined words")
+    p.draw_line((60, 142), (140, 142))
+    p.draw_line((60, 180), (500, 180))
+    lines(p, (60, 200), (300, 330, 360))
+    assert [round(r.x0) for r, _ in blank_lines(p, page_lines(p, []))] == [72, 196, 60]
+    assert place(p, [("I, of agree.", (60, 90, 335, 103)), ("Underlined words", (60, 130, 140, 143))])[0] == \
+        ["I, ____ of ____ agree.", "Underlined words"]
+
+
+def test_the_box_stands_before_its_own_option():
+    p = page()
+    put(p, 60, 100, "Gender:")
+    square(p, 110, 100)
+    put(p, 125, 100, "Male")
+    square(p, 170, 100, "x")
+    put(p, 185, 100, "Female")
+    assert place(p, [("Gender: Male Female", (60, 90, 220, 103))])[0] == ["Gender: ☐ Male ☑ Female"]
+
+
+def test_marks_of_a_scan():
+    """Boxes and blanks come from the image; Docling's own OCR can have read a word differently."""
+    p = page()
+    put(p, 60, 60, "I,")
+    put(p, 170, 60, "declare that the details are true")
+    put(p, 60, 100, "Name:")
+    put(p, 80, 140, "I agree")
+    marks = scan_marks({"checkBoxes": [[60, 131, 70, 141, True]], "blankLines": [[72, 62, 165], [95, 102, 250]]})
+    assert place(p, [("1, declare that the details are true", (60, 50, 325, 63)), ("Name:", (60, 90, 90, 103)),
+                     ("I agree", (80, 130, 112, 143))], {1: marks})[0] == \
+        ["I, ____ declare that the details are true", "Name: ____", "☑ I agree"]
+
+
+def test_options_of_one_cell_stay_together():
+    p = page()
+    lines(p, (60, 200, 330, 480), (90, 114, 138, 162))
+    for x, t in zip((60, 200, 330), ("Check", "Result", "Remarks")):
+        put(p, x + 5, 106, t, fontname="hebo")
+    for y, t, on in ((130, "Fire exits", 1), (154, "Signs", 0)):
+        put(p, 65, y, t)
+        for x, name, ticked in ((205, "Yes", on), (265, "No", not on)):
+            square(p, x, y, "x" if ticked else "")
+            put(p, x + 13, y, name)
+    boxes = check_boxes(p)
+    g = build_grid(pymupdf.Rect(60, 90, 480, 162), table_words(p, p.rect, boxes=boxes), page_lines(p, boxes))
+    assert g.n_cols == 3 and [c.text for c in g.cells if c.col == 1] == ["Result", "☑ Yes ☐ No", "☐ Yes ☑ No"]
 
 
 @pytest.fixture(scope="module")

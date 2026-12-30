@@ -64,10 +64,10 @@ flowchart TD
 ```mermaid
 flowchart LR
     C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed;<br/>a lone grey PAID is kept, to check]
-    C1 --> C1a[Checkboxes as ☑ / ☐ and form field values<br/>beside their labels, by place on the page]
+    C1 --> C1a[Checkboxes as ☑ / ☐, lines to write on as ____<br/>and form field values their labels, by place on the page]
     C1a --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
     C2 --> C3[Paragraphs split across<br/>columns or pages joined]
-    C3 --> C3a[Formulas kept as plain text, to check;<br/>two-column order: gaps from paragraphs only]
+    C3 --> C3a[Formulas kept as plain text, to check;<br/>two-column order: gaps from paragraphs only,<br/>a heading goes with the full-width text under it]
     C3a --> C4[Characters: ligatures, hyphens,<br/>letter-spacing, line-break compounds]
 ```
 

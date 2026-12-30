@@ -17,7 +17,7 @@ class Ocr:
     def __init__(self, lines):
         self.lines = lines
 
-    def __call__(self, image, use_cls):
+    def __call__(self, image, use_cls, **switches):
         k = 300 / 72
         return SimpleNamespace(txts=[t for t, _, _ in self.lines], scores=[s for _, s, _ in self.lines],
                                boxes=[[(a * k, b * k), (c * k, b * k), (c * k, d * k), (a * k, d * k)]
@@ -105,7 +105,7 @@ def test_vertical_text_is_kept(tmp_path):
 def test_vertical_text_read_upside_down(tmp_path):
     """Bottom-to-top text comes back as a doubtful misreading: read again turned, or flagged - never inserted."""
     class Turned(Ocr):
-        def __call__(self, image, use_cls):
+        def __call__(self, image, use_cls, **switches):
             if image.shape[0] < 100:                 # the line's own crop, turned upright
                 return SimpleNamespace(txts=[again], scores=[score], boxes=[[(0, 0), (900, 0), (900, 40)]])
             return super().__call__(image, use_cls)
@@ -127,7 +127,7 @@ def test_vertical_text_read_upside_down(tmp_path):
 @pytest.mark.parametrize("box", [(370, 100, 382, 330), (405, 100, 417, 200)])      # the second: outside the page
 def test_a_line_that_cannot_be_read_again_does_not_cost_the_page(tmp_path, box):
     class Failing(Ocr):
-        def __call__(self, image, use_cls):
+        def __call__(self, image, use_cls, **switches):
             if image.shape[0] < 100:
                 raise RuntimeError("crop too small")
             return super().__call__(image, use_cls)
@@ -183,3 +183,72 @@ def test_shadow_is_still_flattened(darkest):
     assert done["backgroundFlattened"]
     margin = after[60:200]                       # above the text: bare paper, white from side to side
     assert np.percentile(margin, 5) > 245
+
+
+def scanned_form():
+    """A form as a cleaned scan: (greyscale image, pixels per point)."""
+    p = pymupdf.open().new_page(width=300, height=200)
+    p.insert_text((20, 40), "Name:", fontsize=10)
+    p.draw_line((52, 42), (200, 42), width=0.6)
+    for x, ticked in ((20, True), (80, False)):
+        r = pymupdf.Rect(x, 61, x + 10, 71)
+        p.draw_rect(r, width=0.8)
+        if ticked:
+            p.draw_line(r.tl, r.br)
+            p.draw_line(r.tr, r.bl)
+        p.insert_text((x + 14, 70), "HOB DO", fontsize=10)
+    for x in (20, 120, 220):
+        p.draw_line((x, 100), (x, 160), width=0.6)
+    for y in (100, 130, 160):
+        p.draw_line((20, y), (220, y), width=0.6)
+    p.insert_text((25, 120), "Underlined", fontsize=10)
+    p.draw_line((25, 122), (75, 122), width=0.6)
+    pix = p.get_pixmap(dpi=300, colorspace=pymupdf.csGRAY)
+    return np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width).copy(), 300 / 72
+
+
+def test_marks_seen_in_a_scan():
+    image, k = scanned_form()
+    boxes, blanks, rules = scans.page_marks(image, k)
+    assert sorted((round((b[0] + b[2]) / 2 / k), b[4]) for b in boxes) == [(25, True), (85, False)]
+    assert [v / k for b in blanks for v in b] == pytest.approx([52, 42, 200], abs=1)
+    assert sorted(round(x / k) for x, _, _ in rules["v"]) == [20, 120, 220]
+    assert {100, 130, 160} <= {round(y / k) for y, _, _ in rules["h"]}
+
+
+def test_a_line_is_read_again_beside_its_marks():
+    """The line is cut at the box and the blank; what is read is what stands between them."""
+    image, k = scanned_form()
+    read = []
+
+    def ocr(crop, **switches):
+        assert switches == {"use_det": False, "use_cls": False, "use_rec": True}
+        read.append(round(crop.shape[1] / k))
+        return SimpleNamespace(txts=("piece",), scores=(0.9,))
+    line = ("Name: agreed", 0.95, (20 * k, 30 * k, 240 * k, 44 * k))
+    other = ("Text", 0.95, (20 * k, 110 * k, 80 * k, 122 * k))
+    out = scans.split_at_marks(ocr, image, [line, other], [], [(52 * k, 42 * k, 200 * k)])
+    assert [t for t, _, _ in out] == ["piece", "Text"] and read == [32]      # (nothing is written after the blank)
+
+
+def test_borders_found_in_part_are_not_used():
+    """A photo's slanted border can be missed: the ones found would put two columns into one."""
+    image, k = scanned_form()
+    image[int(99 * k):int(161 * k), int(218 * k):int(222 * k)] = 255
+    assert scans.page_marks(image, k)[2]["v"] == []
+
+
+def test_docling_reads_only_the_gaps():
+    read = {"page": 1, "ocrLines": 9, "droppedLines": 0}
+    assert not scans.has_gaps([read, {"page": 2, "ocrLines": 0}])        # (the second is an empty sheet)
+    for gap in ({"droppedLines": 2}, {"failed": "bad image"}, {"toCheck": [scans.HARDLY_READ]}):
+        assert scans.has_gaps([read, read | gap])
+
+
+@pytest.mark.parametrize("again, text", [("Alpha4 The chair", "Alpha4 The chair"), ("Alpha4 The chain", "Alpha4The chair")])
+def test_words_read_as_one(again, text):
+    """The second reading is used for its spaces only."""
+    def ocr(image, use_det, use_cls, use_rec):
+        return SimpleNamespace(txts=["Alpha4The chair" if use_det else again], scores=[0.9],
+                               boxes=[[(10, 10), (90, 10), (90, 20), (10, 20)]])
+    assert [t for t, _, _ in scans.ocr_lines(ocr, np.full((40, 120), 255, np.uint8))] == [text]

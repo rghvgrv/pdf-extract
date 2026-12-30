@@ -71,7 +71,7 @@ With no argument, the script reads the one PDF set in `INPUT_PDF` in `pdf_extrac
 | `--no-ocr` | no OCR on pictures |
 | `--scan-ocr paddle\|docling` | scanned pages: `paddle` = cleaned, then our OCR text layer (PP-OCR models, run by RapidOCR); `docling` = Docling's OCR |
 | `--no-scan-cleanup` | give scans to Docling as they are |
-| `--docling-ocr auto\|on\|off` | Docling page OCR (auto = only PDFs with scanned pages) |
+| `--docling-ocr auto\|on\|off` | Docling page OCR (auto = only PDFs with a scanned page our OCR could not read in full) |
 | `--fast` | analyse only the first part of long documents |
 
 All tunable values (models, thresholds, chunk size...) are in `pdf_extract/config.py`; the prompts are in `pdf_extract/prompts.py`.
@@ -169,10 +169,10 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 | `pdf_extract/pipeline.py` | the seven steps for one PDF |
 | `pdf_extract/models.py` | Docling and the OCR engine, loaded once |
 | `pdf_extract/llm.py` | Ollama calls and their token usage |
-| `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
+| `pdf_extract/scans.py` | scanned pages: clean-up, OCR text layer, and the checkboxes, blank lines and table borders seen in the image |
 | `pdf_extract/figures.py` | which pictures are figures: their words are labels, not tables |
 | `pdf_extract/watermarks.py` | text watermarks |
-| `pdf_extract/checkboxes.py` | checkboxes (drawn squares, form fields) as ☑ / ☐, and each form field's value beside its label |
+| `pdf_extract/checkboxes.py` | checkboxes (drawn squares, Wingdings boxes, form fields) as ☑ / ☐, lines to write on as `____`, and each form field's value beside its label |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
 | `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract; `form.py` reads form-style tables (payslips) section by section |
 | `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |
@@ -203,7 +203,7 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers; `tests/test_checkboxes.py` ticks in table cells, squares that are no checkboxes, fillable forms. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers; `tests/test_checkboxes.py` ticks in table cells, squares that are no checkboxes, blanks drawn as lines, fillable forms. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 
@@ -212,7 +212,7 @@ uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/
 - English only: scans in another script (Cyrillic, Arabic, Korean...) are not read. Where hardly any text could be read, the page is listed in `quality.toCheck`.
 - A page whose fonts do not say which letters they hold (`6WDWHPHQW` where the page shows `Statement`) is read by OCR like a scan. When the wrong letters look like real ones, they stay in the text; the page is listed in `quality.toCheck`.
 - Values the vision model reads from a chart that is only a picture are a guess: such a chart is always listed in `quality.toCheck`, and its values are left out when every series got the same ones.
-- Scanned pages are only as good as the OCR: raised digits lose their place (10²⁰ is read as 1020) and a cell with a lone dash can come out empty. Every scanned page is listed in `quality.toCheck`, and so is a table that stayed a picture.
+- Scanned pages are only as good as the OCR: raised digits lose their place (10²⁰ is read as 1020) and a cell with a lone dash can come out empty. A single letter or a comma alone before a blank can be missed. Every scanned page is listed in `quality.toCheck`, and so is a table that stayed a picture.
 - Formulas are kept as plain text: fractions, powers and indices are not marked. Pages with formulas are listed in `quality.toCheck`.
 - Tables whose cells hold several lines with large brackets, and forms such as a tax form, can come out with wrong rows or columns.
 - Table rules are tuned on the test PDFs above and checked on a few others; check the `quality.toCheck` list and the text-kept score for new layouts.

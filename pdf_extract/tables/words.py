@@ -14,6 +14,9 @@ from pdf_extract.tables.lines import BOLD_FONT_RE, _centre_in
 # Layer 3: words with position and style
 # ----------------------------------------------------------------------
 
+MARK_RE = re.compile("[☐☑☒]|____")
+
+
 @dataclass
 class TWord:
     text: str
@@ -96,7 +99,7 @@ def table_words(page, box, wm=None, fills=None, boxes=()):
     if boxes:                       # what is typed in a box is its tick
         words = [w for w in words if not any(_centre_in(w.rect, r) for r, _ in boxes)]
         words += [TWord(t, r, r.height, False) for r, t in boxes if _centre_in(r, box)]
-    return words
+    return [w for w in words if w.text]
 
 
 def text_lines(words):
@@ -117,7 +120,9 @@ def text_lines(words):
             p = merged[-1]
             gap = w.rect.x0 - p.rect.x1
             # (a sign set in another font: "−" + "0.9393")
-            if gap < 0.08 * max(p.size, 1) or (p.text in ("−", "-", "+", "±") and w.text[:1].isdigit()
+            if MARK_RE.search(p.text + w.text):         # a checkbox or a blank is a word of its own
+                merged.append(w)
+            elif gap < 0.08 * max(p.size, 1) or (p.text in ("−", "-", "+", "±") and w.text[:1].isdigit()
                                                 and gap < 0.25 * max(p.size, 1)):
                 merged[-1] = TWord(p.text + w.text, p.rect | w.rect, p.size, p.bold and w.bold)
             else:

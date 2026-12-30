@@ -17,11 +17,11 @@ from pdf_extract.text import make_unique, page_range, save_json, strip_markdown,
 from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdown, pdf_facts
 from pdf_extract.figures import is_table_picture
 from pdf_extract.geometry import item_rect, overlap_share, walk
-from pdf_extract.scans import prepare_scans
-from pdf_extract.checkboxes import place_fields
+from pdf_extract.scans import has_gaps, prepare_scans
+from pdf_extract.checkboxes import place_fields, scan_marks
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
 from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions, formulas_as_text,
-                                headers_and_footers, hyphen_facts, join_split_paragraphs)
+                                headers_and_footers, hyphen_facts, join_split_paragraphs, split_over_columns)
 from pdf_extract.tables.lines import collect_segments
 from pdf_extract.tables.output import table_chunks, table_to_markdown
 from pdf_extract.tables.extract import extract_tables
@@ -117,8 +117,10 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         scanned = facts["scannedPages"]
         work_path, scan_report = prepare_scans(src, scanned, paths["out"] / "scans_cleaned.pdf",
                                                models, settings, run)
-        do_ocr = settings.docling_ocr == "on" or (
-            settings.docling_ocr == "auto" and bool(scanned))
+        marks = {n: scan_marks({}) for n in scanned} | {e["page"]: scan_marks(e) for e in scan_report}
+        # Docling's own OCR replaces what our text layer says, with more mistakes: only for the gaps in it
+        do_ocr = settings.docling_ocr == "on" or settings.docling_ocr == "auto" and bool(scanned) and (
+            settings.scan_ocr != "paddle" or not scan_report or has_gaps(scan_report))
         run.info(f"Docling OCR {'on' if do_ocr else 'off'}"
                  + (f" ({plural(len(scanned), 'scanned page')})" if scanned else " (every page has text)"))
         try:
@@ -142,7 +144,8 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             wm = detect_watermarks(pdf)
             wm_removed = remove_watermarks(doc, wm)
             filled = fill_empty_pages(doc, pdf, wm, scanned, run)
-            place_fields(doc, pdf, wm, scanned, run)
+            place_fields(doc, pdf, wm, marks, run)
+            split_over_columns(doc, pdf, scanned)
             reordered = column_order(doc)
             # one log line per watermark: lines of one tiled phrase cut at
             # different places ("o Not Pay - Sample  Do Not ...") are the same
@@ -187,7 +190,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
         # ---------------- 3. TABLES ----------------
         with run.step("3/7 TABLES") as notes:
             tables, replacements = extract_tables(
-                pdf, doc, table_items, follows, wm, run, settings, scanned)
+                pdf, doc, table_items, follows, wm, run, settings, scanned, marks)
             for number, t in enumerate(tables, 1):
                 pages = page_range([t["page"], t["pageEnd"]])
                 run.info(f"table {number} (page {pages}): {len(t['rows'])} rows x {len(t['columns'])} columns, "

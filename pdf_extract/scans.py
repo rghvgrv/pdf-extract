@@ -1,4 +1,6 @@
 """Scanned pages: clean the image, OCR it into an invisible text layer."""
+import re
+
 import pymupdf
 
 from pdf_extract.config import (SCAN_BANNER_SHARE, SCAN_DENOISE, SCAN_DPI, SCAN_DROPPED_SHARE,
@@ -141,10 +143,8 @@ def ocr_lines(ocr, image):
     """[(text, confidence, (x0, y0, x1, y1))] from RapidOCR.
     image: a file path or a numpy array (greyscale or BGR)."""
     import numpy as np
-    if not isinstance(image, str):
-        import cv2
-        if image.ndim == 2:
-            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if not isinstance(image, str) and image.ndim == 2:
+        image = as_bgr(image)
     lines = []
 
     def box(poly):
@@ -152,11 +152,109 @@ def ocr_lines(ocr, image):
         return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
 
     # without its turned-line check, which would hide that a page is upside down
-    res = ocr(image, use_cls=False)
+    # (it remembers these switches from one call to the next: split_at_marks turns the detection off)
+    res = ocr(image, use_det=True, use_cls=False, use_rec=True)
     for text, score, poly in zip(res.txts or (), res.scores or (), res.boxes if res.boxes is not None else ()):
         if text.strip():
             lines.append((fix_chars(text), float(score), box(poly)))
+    # two words read as one ("4The", "shouldcontinue"): the line once more with some paper around it, for its spaces only
+    for i, (text, score, (x0, y0, x1, y1)) in enumerate(lines):
+        if not isinstance(image, str) and re.search(r"[a-z\d][A-Z][a-z]|[^\W\d_]{10,}", text):
+            crop = image[max(0, int(y0) - 3):int(y1) + 4, max(0, int(x0) - 6):int(x1) + 7]
+            again = fix_chars((ocr(crop, use_det=False, use_cls=False, use_rec=True).txts or ("",))[0])
+            if again.count(" ") > text.count(" ") and again.replace(" ", "") == text.replace(" ", ""):
+                lines[i] = (again, score, (x0, y0, x1, y1))
     return lines
+
+
+def page_marks(image, scale):
+    """(boxes [(x0, y0, x1, y1, ticked)], blanks [(x0, y, x1)], rules {"h": [(y, x0, x1)], "v": [(x, y0, y1)]})
+    seen in a cleaned scan, in pixels: empty or ticked squares that stand alone, drawn lines with nothing
+    written on them, and all long straight lines (a table's borders). scale: pixels per point."""
+    import cv2
+    import numpy as np
+    ink = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+
+    def strokes(length, across):
+        n = max(3, int(length * scale))
+        return cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, n) if across else (n, 1), np.uint8))
+    boxes, blanks, rules = [], [], {"h": [], "v": []}
+    frame = cv2.dilate(strokes(4, True) | strokes(4, False), np.ones((3, 3), np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(frame)
+    for x, y, w, h, _ in stats[1:count]:
+        if not (6 * scale <= w <= 18 * scale and 0.8 <= w / h <= 1.25):
+            continue
+        part, t = ink[y:y + h, x:x + w] > 0, max(2, int(0.22 * w))
+        sides = part[:t].any(0), part[-t:].any(0), part[:, :t].any(1), part[:, -t:].any(1)
+        inner = part[t:-t, t:-t]
+        # four straight sides, thin ones (not a letter, not a filled square)
+        if min(s.mean() for s in sides) < 0.85 or not inner.size or \
+                max(part[:t].mean(), part[-t:].mean(), part[:, :t].mean(), part[:, -t:].mean()) > 0.8 or inner.mean() > 0.75:
+            continue
+        # and drawn at the edge: the outline's rows and columns are ink nearly from end to end
+        if min(part[:t].mean(1).max(), part[-t:].mean(1).max(), part[:, :t].mean(0).max(), part[:, -t:].mean(0).max()) < 0.75:
+            continue
+        boxes.append((x, y, x + w, y + h, bool(inner.mean() > 0.06)))
+    # (made a little wider first: a border that leans, in a photo, is steps of short pieces)
+    n = max(3, int(14 * scale))
+    vertical = cv2.morphologyEx(cv2.dilate(ink, np.ones((1, 5), np.uint8)), cv2.MORPH_OPEN, np.ones((n, 1), np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.morphologyEx(vertical, cv2.MORPH_CLOSE, np.ones((int(3 * scale), 3), np.uint8)))
+    rules["v"] = [(x + w / 2, y, y + h) for x, y, w, h, _ in stats[1:count] if w <= 2.5 * scale]
+    upright = cv2.dilate(vertical, np.ones((5, 5), np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.morphologyEx(strokes(16, True), cv2.MORPH_CLOSE, np.ones((3, int(3 * scale)), np.uint8)))
+    for x, y, w, h, _ in stats[1:count]:
+        if h <= 2.5 * scale:
+            rules["h"].append((y + h / 2, x, x + w))
+        if w < 20 * scale or h > 2.5 * scale or upright[y:y + h, x:x + w].any():
+            continue                                  # short, thick, or a table's border
+        above = ink[max(0, int(y - 7 * scale)):max(0, int(y - 1.2 * scale)), x:x + w]
+        if above.size and (above > 0).mean() < 0.004:
+            blanks.append((x, y + h / 2, x + w))
+
+    def both_ends(x, y0, y1):       # the rows this line crosses have a line at their left and right end too
+        rows = [h for h in rules["h"] if y0 - 3 * scale <= h[0] <= y1 + 3 * scale and h[1] - 3 * scale <= x <= h[2] + 3 * scale]
+        return rows and all(any(abs(v[0] - end) <= 4 * scale for v in rules["v"])
+                            for end in (min(h[1] for h in rows), max(h[2] for h in rows)))
+    # some borders found and others not would put two columns into one: then the words decide alone
+    rules["v"] = [v for v in rules["v"] if both_ends(*v)]
+    return boxes, blanks, rules
+
+
+def split_at_marks(ocr, image, lines, boxes, blanks):
+    """OCR reads "made on ______ between" as one line without the blank, and a box as a letter: such a
+    line is read again piece by piece, so that every word keeps its place beside the box or blank."""
+    out = []
+    for line in lines:
+        x0, y0, x1, y1 = line[2]
+        cuts = [(a, c) for a, b, c, d, _ in boxes if y0 <= (b + d) / 2 <= y1 and a < x1 and c > x0]
+        cuts += [(a, c) for a, y, c in blanks if y0 + 0.4 * (y1 - y0) <= y <= y1 + 0.3 * (y1 - y0) and a < x1 and c > x0]
+        if not cuts or is_vertical(line):
+            out.append(line)
+            continue
+        pieces, at = [], x0
+        for a, c in sorted(cuts) + [(x1, x1)]:
+            if a - at > 0.3 * (y1 - y0):
+                pieces.append((at, a))
+            at = max(at, c)
+        found = []
+        for a, c in pieces:
+            crop = image[max(0, int(y0)):int(y1) + 1, max(0, int(a)):int(c) + 1]
+            if (crop < 128).mean() < 0.005:
+                continue
+            res = ocr(as_bgr(crop), use_det=False, use_cls=False, use_rec=True)
+            text, score = (res.txts or ("",))[0], float((res.scores or (0,))[0])
+            if text.strip():
+                found.append((fix_chars(text), score, (a, y0, c, y1)))
+        # (nothing readable in the pieces: the line as it was)
+        out += found or ([line] if any(ch.isalnum() for ch in line[0]) and len(line[0]) > 1 else [])
+    return out
+
+
+def as_bgr(image):
+    import cv2
+    return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
 
 def mean_confidence(lines):
@@ -230,8 +328,18 @@ def clean_page(page, out, ocr, font, run):
     new.insert_image(new.rect, stream=cv2.imencode(
         ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, SCAN_JPEG_QUALITY])[1].tobytes())
     if lines:
-        new.insert_font(fontname="F0", fontbuffer=font.buffer)
         sx, sy = w / image.shape[1], h / image.shape[0]
+        try:
+            boxes, blanks, rules = page_marks(image, 1 / sx)
+            lines = split_at_marks(ocr, image, lines, boxes, blanks)
+            entry["checkBoxes"] = [[*(round(float(v), 1) for v in (a * sx, b * sy, c * sx, d * sy)), on]
+                                   for a, b, c, d, on in boxes]
+            entry["blankLines"] = [[round(float(v), 1) for v in (a * sx, y * sy, c * sx)] for a, y, c in blanks]
+            entry["ruledLines"] = {k: [[round(float(v), 1) for v in (p * at, a * along, b * along)] for p, a, b in rules[k]]
+                                   for k, at, along in (("h", sy, sx), ("v", sx, sy))}
+        except Exception as ex:                 # never at the cost of the page's text
+            run.warn(f"page {n}: checkboxes and blank lines could not be looked for: {ex}")
+        new.insert_font(fontname="F0", fontbuffer=font.buffer)
         kept, dropped, unread = 0, [], 0
         for i, (text, score, (x0, y0, x1, y1)) in enumerate(lines):
             r = pymupdf.Rect(x0 * sx, y0 * sy, x1 * sx, y1 * sy)
@@ -285,6 +393,11 @@ def clean_page(page, out, ocr, font, run):
         if ocr is not None and (np.asarray(image) < 128).mean() > 0.001:
             entry["toCheck"] = [HARDLY_READ]
     return entry
+
+
+def has_gaps(report):
+    """A scanned page has something our OCR did not read: it failed, left lines out or read hardly anything."""
+    return any("failed" in e or e.get("droppedLines") or e.get("toCheck") for e in report)
 
 
 def prepare_scans(pdf_path, scanned, out_path, models, settings, run):
