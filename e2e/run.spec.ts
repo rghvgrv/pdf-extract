@@ -159,7 +159,8 @@ test("Setup panel shows the configured models and no model selector", async ({ p
     expect(option).not.toMatch(/qwen|llama|model/i);
   }
   await expect(models.locator("select, input")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: /model/i })).toHaveCount(0);
+  // (without Ollama this one says "needs the vision model": no model is chosen in it)
+  await expect(page.getByRole("combobox", { name: /^(?!AI check of tricky tables).*model/i })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: /model/i })).toHaveCount(0);
 });
 

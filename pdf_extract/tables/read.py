@@ -16,7 +16,7 @@ def read_table(page, page_no, box, ctx, cols=None):
     """One table, from words and lines to columns and rows. None if no grid
     of at least 2 x 2 can be built. cols: column left edges to use (build_grid)."""
     info = ctx["page"](page_no)
-    words = table_words(page, box, ctx["wm"], info["fills"])
+    words = table_words(page, box, ctx["wm"], info["fills"], info["boxes"])
     # a "Continued" line is a page marker, not part of the table
     marker_lines = [ln for ln in text_lines(words) if CONTINUED_RE.match(" ".join(w.text for w in ln))]
     if marker_lines:

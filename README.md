@@ -172,6 +172,7 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer |
 | `pdf_extract/figures.py` | which pictures are figures: their words are labels, not tables |
 | `pdf_extract/watermarks.py` | text watermarks |
+| `pdf_extract/checkboxes.py` | checkboxes (drawn squares, form fields) as ☑ / ☐, and each form field's value beside its label |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
 | `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract; `form.py` reads form-style tables (payslips) section by section |
 | `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |
@@ -202,7 +203,7 @@ uv run python test_extract_pdfs.py                                   # regressio
 uv run python evaluate_extraction.py Doc/table_structures_test.pdf output/<run>/Doc_table_structures_test
 ```
 
-`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
+`test_extract_pdfs.py` checks table structure, captions, page continuations, RAG chunks, the embedded-PDF chart and table, a generated page of bar / stacked / horizontal / pie charts, and a made-up payslip read as a form. `tests/test_rebuild.py` checks the rebuild and its word comparison on a generated page; `tests/test_merge.py` a borderless table over two pages and running footers; `tests/test_checkboxes.py` ticks in table cells, squares that are no checkboxes, fillable forms. Without any model, in seconds: `tests/test_page_breaks.py` and `test_text_loss.py` (text between and next to tables, repeated amounts), `test_watermarks.py`, `test_scans.py` and `test_scan_checks.py`, `test_images.py`, `test_accuracy.py`, `test_general_layouts.py` (tables with few rules, figures and author blocks that are no tables, charts side by side, formulas, turned scans, pages set sideways, three columns, damaged files). `evaluate_extraction.py` scores an output folder against `table_structures_test.pdf` (structure, table content, text retention).
 
 ## Known limits
 

@@ -12,7 +12,8 @@ from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.cleanup import AMOUNT_RE, CAPTION_START_RE
 from pdf_extract.watermarks import region_text
 from pdf_extract.figures import is_figure, is_table_picture
-from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, collect_segments, page_fills
+from pdf_extract.checkboxes import check_boxes, page_lines
+from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, page_fills
 from pdf_extract.tables.read import read_table
 from pdf_extract.tables.form import fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
@@ -123,8 +124,9 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
     def page_info(n):
         if n not in cache:
             p = pdf[n - 1]
-            segs = collect_segments(p)
-            cache[n] = {"segs": segs, "fills": page_fills(p),
+            boxes = [] if n in scanned else check_boxes(p)
+            segs = page_lines(p, boxes)
+            cache[n] = {"segs": segs, "boxes": boxes, "fills": page_fills(p),
                         "ruled": [c for c in _components(segs["h"], segs["v"])
                                   if len(c[0]) >= 2 and len(c[1]) >= 2]}
         return cache[n]
@@ -344,7 +346,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
         page = pdf[page_no - 1]
         info = page_info(page_no)
         for rb, t in [] if page_no in scanned else fill_in_fields(
-                page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, []) + figures.get(page_no, [])):
+                page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, []) + figures.get(page_no, []),
+                info["boxes"]):
             place(t, rb, page_no, "a fill-in form's fields", f"the fill-in fields on page {page_no}")
         for rb in text_tables(page, wm, page_info(page_no)["fills"], covered.get(page_no, []),
                               figures.get(page_no, [])):

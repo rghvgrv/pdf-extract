@@ -60,12 +60,12 @@ def _piece(lines, bbox, how):
             "spans": [], "gridHeaderRows": 0}
 
 
-def fill_in_fields(page, wm, fills, hsegs, covered=()):
+def fill_in_fields(page, wm, fills, hsegs, covered=(), boxes=()):
     """[(Rect, piece)] of fill-in forms printed as text: a short label, its value
     typed on a line drawn after it ("Type: ___Cat___", "Housebroken? ______").
     Such fields one under another in a column make a Field | Value table; a label
     seen again starts the next one (a second animal, a second person)."""
-    words = table_words(page, page.rect, wm, fills)
+    words = table_words(page, page.rect, wm, fills, boxes)
     fields = []                                     # (label x, y, label, value, Rect, size, line x)
     for y, a, b in hsegs:
         if b - a < 20:
@@ -115,7 +115,7 @@ def read_form(page, page_no, box, ctx):
                    and min(b, box.x1) - max(a, box.x0) >= 0.9 * box.width)
     if not rules:
         return None
-    words = table_words(page, box, ctx["wm"], info["fills"])
+    words = table_words(page, box, ctx["wm"], info["fills"], info["boxes"])
     edges = [box.y0] + rules + [box.y1]
     bands = []                                # (kind, y0, y1, lines)
     for y0, y1 in zip(edges, edges[1:]):
@@ -159,7 +159,7 @@ def read_form(page, page_no, box, ctx):
                 sub = pymupdf.Rect(x0, y0, x1, y1)
                 t = read_table(page, page_no, sub, ctx)
                 if t is None:
-                    if table_words(page, sub, ctx["wm"], info["fills"]):
+                    if table_words(page, sub, ctx["wm"], info["fills"], info["boxes"]):
                         return None           # words no table holds: the old reading keeps them
                     continue
                 t["layout"]["evidence"].insert(0, "a table section of a form (cut at its full-width rules"

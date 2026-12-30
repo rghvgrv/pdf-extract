@@ -40,6 +40,7 @@ flowchart LR
 | `pdf_extract/figures.py` | which pictures are figures (caption or picture class): their words are labels, not tables or body text |
 | `pdf_extract/scans.py` | scanned pages: clean-up and OCR text layer; a page that fails keeps its original |
 | `pdf_extract/watermarks.py` | text watermarks |
+| `pdf_extract/checkboxes.py` | checkboxes (drawn squares, form fields) as ☑ / ☐, and each form field's value beside its label |
 | `pdf_extract/cleanup.py` | headers / footers, split paragraphs, hyphens, captions |
 | `pdf_extract/tables/` | lines -> words -> grid -> meaning -> read -> output / merge / recover -> extract |
 | `pdf_extract/images.py` | pictures: classify, skip, OCR, codes, vision |

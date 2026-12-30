@@ -18,6 +18,7 @@ from pdf_extract.facts import contact_sources, find_contacts, form_fields_markdo
 from pdf_extract.figures import is_table_picture
 from pdf_extract.geometry import item_rect, overlap_share, walk
 from pdf_extract.scans import prepare_scans
+from pdf_extract.checkboxes import place_fields
 from pdf_extract.watermarks import detect_watermarks, remove_watermarks
 from pdf_extract.cleanup import (clean_docling_text, column_order, fill_empty_pages, fix_table_captions, formulas_as_text,
                                 headers_and_footers, hyphen_facts, join_split_paragraphs)
@@ -141,6 +142,7 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
             wm = detect_watermarks(pdf)
             wm_removed = remove_watermarks(doc, wm)
             filled = fill_empty_pages(doc, pdf, wm, scanned, run)
+            place_fields(doc, pdf, wm, scanned, run)
             reordered = column_order(doc)
             # one log line per watermark: lines of one tiled phrase cut at
             # different places ("o Not Pay - Sample  Do Not ...") are the same

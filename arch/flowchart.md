@@ -5,7 +5,7 @@
 | Step | Module(s) in `pdf_extract/` |
 |---|---|
 | 1. Parse | `scans.py`, `models.py`, `facts.py` |
-| 2. Clean text | `watermarks.py`, `cleanup.py` |
+| 2. Clean text | `watermarks.py`, `checkboxes.py`, `cleanup.py` |
 | 3. Tables | `tables/` (`extract.py` -> `read.py` -> `lines.py`, `words.py`, `grid.py`, `meaning.py`; `output.py`, `merge.py`, `recover.py`) |
 | 4. Images + charts | `images.py`, `charts.py`, `signatures.py`, `llm.py` |
 | 5. Markdown + contacts | `markdown.py`, `facts.py` |
@@ -64,7 +64,8 @@ flowchart TD
 ```mermaid
 flowchart LR
     C0[Docling text items] --> C1[Watermarks:<br/>rotated / faint / tiled / repeated spans removed;<br/>a lone grey PAID is kept, to check]
-    C1 --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
+    C1 --> C1a[Checkboxes as ☑ / ☐ and form field values<br/>beside their labels, by place on the page]
+    C1a --> C2[Headers, footers, page numbers:<br/>repeated in the same place -> out of the body;<br/>one line of a repeated amount stays]
     C2 --> C3[Paragraphs split across<br/>columns or pages joined]
     C3 --> C3a[Formulas kept as plain text, to check;<br/>two-column order: gaps from paragraphs only]
     C3a --> C4[Characters: ligatures, hyphens,<br/>letter-spacing, line-break compounds]

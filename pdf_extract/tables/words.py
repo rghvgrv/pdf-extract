@@ -26,11 +26,12 @@ def _lum(rgb):
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 
 
-def table_words(page, box, wm=None, fills=None):
+def table_words(page, box, wm=None, fills=None, boxes=()):
     """Every word whose centre lies in box: text, position, font size, bold.
     Left out: watermark letters, rotated text, and faint text - text barely
     darker or lighter than what is under it (a slogan or logo text behind the
-    table); white text on a dark header stays."""
+    table); white text on a dark header stays. boxes: the page's checkboxes
+    (check_boxes), each a word of its own: ☑ or ☐."""
     page_no = page.number + 1
     fills = fills or []
 
@@ -92,6 +93,9 @@ def table_words(page, box, wm=None, fills=None):
             w.text = f"[{w.text}]"
             b = base[0].rect            # on the line of the word it is raised beside
             w.rect = pymupdf.Rect(w.rect.x0, b.y0, w.rect.x1, b.y1)
+    if boxes:                       # what is typed in a box is its tick
+        words = [w for w in words if not any(_centre_in(w.rect, r) for r, _ in boxes)]
+        words += [TWord(t, r, r.height, False) for r, t in boxes if _centre_in(r, box)]
     return words
 
 
