@@ -4,7 +4,7 @@ Two local models run through Ollama. Prompts: `pdf_extract/prompts.py`; calls an
 
 | # | Where (function) | Model | When it runs | What it may decide | What it may **not** do |
 |---|---|---|---|---|---|
-| 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type, issuer, date, summary, key points, key facts | change the extracted text; every key fact is checked against the text and flagged if the value is not found or does not stand beside its label; numbers and names of the summary are looked up too (`ai_score.py`) |
+| 1 | Step 6, `analysis.analyse()` -> `llm.ask_llm_json()` | `qwen2.5:7b` | every PDF, unless `--no-llm` | title, type (one of `prompts.DOCUMENT_TYPES`), issuer, date, one-sentence summary, key facts | change the extracted text; every key fact is checked against the text and flagged if the value is not found or does not stand beside its label; numbers and names of the summary are looked up too (`ai_score.py`) |
 | 2 | Step 4, `images.process_images()` -> `llm.ask_vision()` | `qwen2.5vl:7b` | every kept picture (not tiny, background, repeated or decorative), unless `--no-vision`; not for a picture already read without a model: a vector chart, a decoded QR / barcode, a logo with OCR text (`images.vision_not_needed()`) | picture description and kind; chart data **only for raster charts** (a vector chart is read from its drawing) | overwrite vector-chart data; raster-chart values are marked as estimated |
 | 3 | Step 3, `tables/read.read_table()` -> `tables/meaning.ask_table_meaning()` | `qwen2.5vl:7b` | only tables the rules are unsure of (`--table-llm auto`, default); every table with `always`; never with `off` or `--no-vision` | how many title rows and header rows, field list or not, which rows are wrapped text | write or change a cell; the answer is a few integers, rejected if it doesn't fit the grid |
 
@@ -48,7 +48,7 @@ Ollama does not fail when a prompt is too long: it silently cuts it. So the text
 - **Page groups** (`analysis.group_pages()`): pages are packed into groups of <= 6,092 estimated tokens. A page larger than that is split at paragraphs.
 - **Calls per document**:
   - text <= 6,092 tokens, or `--fast`: **1 call**
-  - longer: **1 call per page group + 1 final call**. The final call sees the outline, PDF properties / logos / bookmarks, the part summaries (up to 35 % of the budget) and the start of the text, trimmed to fit by `text.fit_tokens()`.
+  - longer: **1 call per page group + 1 final call**. A group call gives key facts only. The final call sees the outline, PDF properties / logos / bookmarks and the start of the text, trimmed to fit by `text.fit_tokens()`; title, type and the one-sentence summary come from it.
 - If a prompt still comes out larger than planned, the run logs `prompt larger than planned, its end may be cut`.
 - **Answers cut at the 1,500-token limit** (many key facts): `llm.close_cut_json()` keeps the answer up to its last complete value instead of dropping the whole reply, and the run logs it. The prompts also ask for at most 15 key facts, one value each, so facts can be checked against the text; the 7B model doesn't always keep to the limit.
 

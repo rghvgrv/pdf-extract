@@ -363,9 +363,9 @@ function Analysis({ id }: { id: string }) {
   }
   return (
     <div className="analysis">
-      {a.title && <h2>{a.title}</h2>}
-      <p className="muted">{[a.documentType, a.issuer, a.date].filter(Boolean).join(" · ")}</p>
-      {a.summary && <p>{a.summary}</p>}
+      {a.documentTitle && <h2>{a.documentTitle}</h2>}
+      <p className="muted">{[a.documentType, a.issuer, a.documentDate].filter(Boolean).join(" · ")}</p>
+      {(a.shortSummary || a.summary) && <p>{a.shortSummary || a.summary}</p>}
       {Array.isArray(a.keyFacts) && a.keyFacts.length > 0 && (
         <table className="grid">
           <thead><tr><th>Field</th><th>Value</th><th>Pages</th></tr></thead>

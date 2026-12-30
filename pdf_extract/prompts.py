@@ -35,10 +35,8 @@ Return ONLY JSON with exactly these keys:
 """
 
 SECTION_PROMPT = """Below is one part of a longer document. Return ONLY JSON:
-{"summary": "", "keyFacts": [{"field": "", "value": "", "page": 0}]}
+{"keyFacts": [{"field": "", "value": "", "page": 0}]}
 
-summary: 2-4 sentences on what this part says (facts, results, amounts,
-obligations, decisions), in the document's language.
 keyFacts: at most 15, the most important: names of people and organisations,
 IDs and reference numbers, dates, amounts and prices, addresses, contact details,
 terms. One value per fact, copied exactly as written - no lists, no descriptions.
@@ -50,24 +48,27 @@ Document part:
 <<TEXT>>
 """
 
-ANALYSIS_PROMPT = """Analyze this document. It can be any kind of document
-(contract, report, invoice, manual, form, letter, policy, statement,
-certificate, presentation...).
+# analysis.document_type() keeps the answer to this list
+DOCUMENT_TYPES = ("invoice", "receipt", "purchase order", "payslip", "bank statement", "financial statement", "tax form",
+                  "contract", "form", "survey", "letter", "certificate", "policy", "manual", "report", "research paper",
+                  "presentation", "resume", "price list", "other")
+
+ANALYSIS_PROMPT = """Analyze this document. It can be any kind of document.
+For a long one you get its headings and its first pages.
 
 Return ONLY JSON with exactly these keys:
 {
   "documentTitle": "", "documentType": "", "language": "", "confidence": 0,
   "issuer": "", "recipients": [], "documentDate": "", "referenceNumber": "",
-  "shortSummary": "", "summary": "", "keyPoints": [], "topics": [],
+  "shortSummary": "", "topics": [],
   "keyFacts": [{"field": "", "value": "", "page": 0}]
 }
 
+- documentType: exactly one of: <<TYPES>>.
 - confidence: 0-100, how sure you are about documentType.
 - issuer: who issued or wrote it (letterhead, logo, sender, signatory).
 - documentDate / referenceNumber: copied exactly as written.
-- shortSummary: one sentence. summary: one paragraph covering the WHOLE
-  document - use the PART SUMMARIES when they are given.
-- keyPoints: 3-8 short points a reader must know (amounts, dates, results).
+- shortSummary: one sentence on what the document is about.
 - keyFacts: at most 15: names, IDs, dates, amounts, addresses, contacts. One
   value per fact, copied exactly - no lists, no descriptions - with the page
   from the nearest [Page N] line.
@@ -76,7 +77,7 @@ Return ONLY JSON with exactly these keys:
 Document:
 
 <<TEXT>>
-"""
+""".replace("<<TYPES>>", ", ".join(DOCUMENT_TYPES))
 
 
 TABLE_MEANING_PROMPT = """The image shows one table from a PDF. Below are its rows as they were read

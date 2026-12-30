@@ -30,7 +30,7 @@ flowchart TD
     S3 --> S4[4. IMAGES + CHARTS]
     S4 --> S5[5. MARKDOWN + CONTACTS]
     S5 --> S6{6. ANALYSIS<br/>--no-llm?}
-    S6 -- no --> S6a[qwen2.5:7b summary,<br/>type, key facts]
+    S6 -- no --> S6a[qwen2.5:7b type, title,<br/>one-sentence summary, key facts]
     S6 -- yes --> S7
     S6a --> S7[7. ACCURACY CHECK]
     S7 --> W[Write document.md, document.json,<br/>analysis.json, tables/, charts/,<br/>images/, table_chunks.jsonl,<br/>text_chunks.jsonl]
@@ -96,7 +96,7 @@ flowchart TD
     T9b --> T10[Assemble columns + rows;<br/>caption, notes, footnotes]
     T3 -. no grid of 2x2 .-> TD[Fall back to Docling's own<br/>TableFormer cells]
     TD --> T10
-    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text;<br/>not in figures, prose or author blocks;<br/>words outside the table stay as text]
+    T10 --> T11[Recover tables Docling missed:<br/>ruled areas, column-aligned text,<br/>form fields on lines or in boxes;<br/>not in figures, prose or author blocks;<br/>words outside the table stay as text]
     T11 --> T12[Merge tables continuing on the next page,<br/>unless there is text between them<br/>(not: continued captions, carried-forward lines)]
     T12 --> T13[CSV + JSON per table,<br/>RAG chunks <= 2000 chars, header repeated]
 ```
@@ -128,11 +128,12 @@ flowchart TD
     M1 --> M2[document.md + e-mails / URLs]
     M2 --> A0{Text <= 13,402 characters<br/>or --fast?}
     A0 -- yes --> A2[1 call: analysis prompt]
-    A0 -- no --> A1[1 call per page group<br/>of <= 13,402 characters]
-    A1 --> A2b[1 final call with outline,<br/>part summaries, start of the text]
+    A0 -- no --> A1[Key facts: 1 call per page group<br/>of <= 13,402 characters]
+    A1 --> A2b[1 final call with outline<br/>and the start of the text]
     A2 --> Q0
     A2b --> Q0[Accuracy: PDF words found in document.md per page,<br/>OCR confidence, table confidence,<br/>key facts found in the text]
     Q0 -- AI output --> Q2[AI score: numbers and names looked up,<br/>key facts with their label beside the value]
     Q2 --> Q1
     Q0 --> Q1[quality.toCheck list<br/>in document.json and the console]
+    Q1 --> Q3[Doubts about a page, table or chart<br/>into the metadata of its RAG chunks]
 ```

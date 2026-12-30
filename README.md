@@ -22,7 +22,7 @@ Built on [Docling](https://github.com/docling-project/docling) (layout and readi
   - Several charts inside one picture are separated and titled.
 - **Pictures**: saved and classified; text by OCR (the words of a drawn figure come from the PDF itself and stay with the figure, out of the body text and the tables); description and chart data from the vision model (raster charts); QR / barcodes decoded.
 - **Scanned pages**: cleaned (deskew, lighting, noise, rotation) and OCR'd into an invisible text layer, vertical text included. A page that cannot be cleaned keeps its original; that, and a page where much of the OCR was unreadable, is listed under `quality.toCheck`.
-- **Analysis (LLM)**: title, type, issuer, date, summary, key facts.
+- **Analysis (LLM)**: title, type (one of a fixed list), issuer, date, a one-sentence summary, key facts from every page.
 - **Accuracy report**: share of the PDF's words found in the output per page (not for scanned pages: their text comes from OCR, so only the OCR confidence is given), OCR confidence, table confidence, and whether each key fact is really in the text. Anything doubtful is listed under `quality.toCheck`.
 - **AI score** (runs with a summary or picture descriptions): the share of the numbers, names and key facts written by the models that the PDF confirms. A key fact needs its value *and* its label beside it, and a ticked box if it has one; a number needs the same sign, and the words of a name must stand together. No model is asked. It does not say whether a sentence draws the right conclusion or leaves something out.
 
@@ -158,7 +158,7 @@ One folder per PDF in `output/<date-time>/Doc_<name>/`:
 .venv\Scripts\python.exe -m rag.ask output\<run> "a question"
 ```
 
-The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every number in its answer is then looked up in the chunks it cites, and any it cannot find there is flagged. When no chunk scores at least `MIN_SCORE` (0.60) the model is not asked and the answer is "The documents do not say." The check catches a number the model made up or took from the wrong chunk, not a right number given the wrong meaning; read the cited chunk for anything that matters.
+The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every number in its answer is then looked up in the chunks it cites, and any it cannot find there is flagged. When no chunk scores at least `MIN_SCORE` (0.60) the model is not asked and the answer is "The documents do not say." The check catches a number the model made up or took from the wrong chunk, not a right number given the wrong meaning; read the cited chunk for anything that matters. When a cited chunk comes from a page, table or chart the extraction had doubts about (little of the page's text kept, a scan, an unsure table, estimated chart values), the reason and the page are printed below the answer as `CHECK THE PDF`. The doubts are in the chunk's metadata (`toCheck`); a run folder from before this needs a fresh extraction and `rag.embed` to have them.
 
 ## Code layout
 
@@ -180,7 +180,7 @@ The model sees the 5 closest chunks and cites them as `[1]`, `[2]`...; every num
 | `pdf_extract/charts.py` | charts read from vector drawings, vision chart JSON as a table |
 | `pdf_extract/signatures.py` | signatures found by their surroundings |
 | `pdf_extract/markdown.py` | document.md |
-| `pdf_extract/analysis.py` | summary and key facts with the text model |
+| `pdf_extract/analysis.py` | type, title, one-sentence summary and key facts with the text model |
 | `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
 | `pdf_extract/ai_score.py` | AI score: numbers, names and key facts of the models looked up in the PDF |
 | `pdf_extract/rebuild.py` | `rebuilt.pdf` from the extracted data, and its page-by-page comparison with the original |
@@ -210,6 +210,8 @@ uv run python evaluate_answers.py output/<run>/Doc_table_structures_test   # que
 
 ## Known limits
 
+- Only PDF files are read: turn a photo (`.jpg`, `.png`) into a PDF first.
+- A form with labels over their boxes is read as fields when at least three boxes stand together and nothing else is printed between them; otherwise labels and values stay separate lines.
 - Donuts drawn as ring segments (one drawn as a pie with a white middle is read), exploded and 3D charts, gradient / pattern-filled bars and bar charts without a value axis are not read from the drawing; they fall back to the vision model.
 - Raster charts and picture descriptions need Ollama with enough free memory.
 - English only: scans in another script (Cyrillic, Arabic, Korean...) are not read. Where hardly any text could be read, the page is listed in `quality.toCheck`.

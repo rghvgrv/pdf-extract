@@ -5,7 +5,9 @@
 Run `python -m rag.embed output\\<run>` first. The model sees only the closest
 chunks, numbered, and must cite them as [1], [2]...; every number in its answer
 is then looked up in the excerpts it cites, and any it cannot find there is flagged.
-When no chunk is close enough to the question, the model is not asked at all.
+When no chunk is close enough to the question, the model is not asked at all. An
+excerpt the extraction had doubts about (an unsure table, a scan) is named with the
+reason: the answer can be true to the excerpt and still wrong.
 """
 import re
 import sys
@@ -34,6 +36,11 @@ def check(answer, excerpts):
                     if 1 <= int(n) <= len(excerpts)})
     known = set().union(*(numbers(excerpts[i - 1]) for i in cited))
     return cited, sorted(numbers(re.sub(CITATION, " ", answer)) - known)
+
+
+def doubts(hits, cited):
+    """[(excerpt number, its chunk, why)] of the cited excerpts the extraction was not sure of."""
+    return [(i, hits[i - 1][1], why) for i in cited for why in hits[i - 1][1]["metadata"].get("toCheck", [])]
 
 
 def ask(run, question, k=TOP_K):
@@ -67,3 +74,5 @@ if __name__ == "__main__":
         print(f"\nCHECK: not found in the cited excerpts: {', '.join(unchecked)}")
     else:
         print("\nCHECK: every number in the answer is in the excerpts it cites")
+    for i, c, why in doubts(hits, cited):
+        print(f"CHECK THE PDF: excerpt [{i}], page {c['metadata']['pages']}: {why}")

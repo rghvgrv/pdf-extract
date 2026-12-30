@@ -3,7 +3,8 @@ import json
 
 import numpy as np
 
-from rag.ask import check
+from pdf_extract.accuracy import mark_chunks
+from rag.ask import check, doubts
 from rag.embed import load_chunks, top
 
 
@@ -28,3 +29,22 @@ def test_check_numbers_against_cited_excerpts():
     assert check("October billed $5,233.10 [1, 2].", excerpts) == ([1, 2], [])
     assert check("October billed $5,233.10 [1].", excerpts) == ([1], ["5233.10"])     # not in the excerpt cited
     assert check("It is $700 [9].", excerpts) == ([], ["700"])                         # no such excerpt
+
+
+def test_doubts_reach_the_answer(tmp_path):
+    """A doubt about a page, table or chart is in the metadata of its chunks only, and is shown when one is cited."""
+    def write(name, *metas):
+        (tmp_path / name).write_text("".join(json.dumps({"id": str(i), "text": "10²\u2028a", "metadata": m}, ensure_ascii=False) + "\n"
+                                             for i, m in enumerate(metas)), encoding="utf-8")
+    write("text_chunks.jsonl", {"pages": "1"}, {"pages": "2-4"}, {"pages": "5"}, {"pages": ""})
+    write("table_chunks.jsonl", {"pages": "1", "tableNumber": 1}, {"pages": "1", "tableNumber": 2},
+          {"pages": "3", "tableNumber": 3}, {"pages": "1", "chartNumber": 2})
+    mark_chunks(tmp_path, [{"what": "page 3", "why": "scan", "pages": [3]}, {"what": "table 2", "why": "unsure", "table": 2},
+                           {"what": "chart 2", "why": "estimated", "chart": 2}, {"what": "key fact", "why": "not found"}])
+    chunks = load_chunks(tmp_path)
+    assert [c["metadata"].get("toCheck") for c in chunks] == \
+        [None, ["scan"], None, None, None, ["unsure"], ["scan"], ["estimated"]]
+    assert chunks[1]["text"] == "10²\u2028a"               # a line separator inside a text does not end its line
+    hits = [(0.9, c) for c in chunks]
+    assert [(i, why) for i, _, why in doubts(hits, [1, 2, 6])] == [(2, "scan"), (6, "unsure")]
+    assert doubts(hits, []) == []

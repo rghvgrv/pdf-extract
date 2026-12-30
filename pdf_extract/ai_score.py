@@ -184,11 +184,8 @@ def ai_score(analysis, pages_md, entries, properties=""):
         part["confirmed"] += checked - len(problems)
         part["notConfirmed"] += problems
 
-    if analysis.get("summary") or analysis.get("shortSummary"):
-        # a full stop after each part, so that each starts a new sentence
-        text = "\n".join(str(t) for t in [analysis.get("shortSummary"), analysis.get("summary"),
-                                          *(analysis.get("keyPoints") or [])] if t)
-        checked, missing = check_claims(text, markdown)
+    if analysis.get("shortSummary"):
+        checked, missing = check_claims(str(analysis["shortSummary"]), markdown)
         add("summary", checked, missing)
         to_check += [{"what": f"summary: '{c}'", "why": "not found in the PDF's text"} for c in missing[:PER_PART]]
     if analysis.get("keyFacts"):

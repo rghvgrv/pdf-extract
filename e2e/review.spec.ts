@@ -127,6 +127,18 @@ test("Quality numbers on screen match document.json exactly", async ({ page }) =
   await expect(page.getByTestId("current-page")).toContainText(`Page ${q.pages.length} /`);
 });
 
+test("The Analysis tab shows the title, type, date and one-sentence summary", async ({ page }) => {
+  const analysis = { documentTitle: "Pay slip March", documentType: "payslip", issuer: "Acme Ltd", documentDate: "31/03/2026",
+    shortSummary: "Pay of one employee for March.", keyFacts: [{ field: "Net pay", value: "1,250.00", pages: [1] }] };
+  await page.route(`**/api/jobs/${job}/files/analysis.json`, (route) => route.fulfill({ json: analysis }));
+  await page.goto(`/jobs/${job}/results`);
+  await page.getByRole("tab", { name: "Analysis" }).click();
+  await expect(page.getByRole("heading", { name: "Pay slip March" })).toBeVisible();
+  await expect(page.getByText("payslip · Acme Ltd · 31/03/2026")).toBeVisible();
+  await expect(page.getByText("Pay of one employee for March.")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "1,250.00" })).toBeVisible();
+});
+
 test("The AI score is shown with what the PDF does not confirm, and only when there is AI output", async ({ page }) => {
   await page.goto(`/jobs/${job}/quality`);
   await expect(page.getByTestId("q-text")).toBeVisible();
