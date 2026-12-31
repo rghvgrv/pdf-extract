@@ -116,6 +116,8 @@ def boxed_fields(page, wm, fills, segs, covered=(), boxes=()):
               if len(h) == 2 and len(v) == 2]
     frames = [r.normalize() for r in frames] + [w.rect for w in page.widgets() if w.field_type in (
         pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.PDF_WIDGET_TYPE_COMBOBOX)]
+    # a border around a whole section holds boxes, not a value
+    frames = [r for r in frames if not any(r.contains(o) and o.get_area() < r.get_area() / 2 for o in frames)]
     words = table_words(page, page.rect, wm, fills, boxes)
 
     def within(rect):

@@ -111,6 +111,17 @@ def test_a_fillable_field_with_a_border_is_one_field(drawn, border, inset):
     assert rows(LEFT[:2]) == []                   # two fields are too few, bordered or not
 
 
+def test_a_frame_around_the_section_is_no_field():
+    for frames in ([(40, 80, 550, 300)], [(40, 80, 290, 300), (310, 80, 560, 300)], [(30, 70, 570, 310), (40, 80, 550, 300)]):
+        p = pymupdf.open().new_page()
+        for f in frames:
+            p.draw_rect(pymupdf.Rect(f), width=0.5)
+        for x, side in ((50, LEFT), (320, RIGHT)):
+            for i, (label, value) in enumerate(side):
+                boxed(p, x, 100 + 48 * i, label, value)
+        assert boxed_rows(p) == [[list(f) for f in LEFT], [list(f) for f in RIGHT]], frames
+
+
 def test_boxes_of_different_widths_are_read_row_by_row():
     p = pymupdf.open().new_page()
     boxed(p, 50, 100, "Street", "4 Elm Road", 490)
@@ -163,8 +174,10 @@ def test_an_item_without_text_over_a_form(tmp_path):
 def test_both_columns_become_tables(tmp_path):
     """Docling reads the right column as one text run, or two labels as one text ("Blood group Father's name")."""
     doc = pymupdf.open()
-    for title, draw, step in (("Lines", field, 18), ("Boxes", boxed, 48)):
+    for title, draw, step in (("Lines", field, 18), ("Boxes", boxed, 48), ("Framed", boxed, 48)):
         p = doc.new_page()
+        if title == "Framed":                     # a border around the whole section
+            p.draw_rect(pymupdf.Rect(40, 85, 555, 300), width=0.5)
         p.insert_text((50, 60), title, fontsize=16, fontname="hebo")
         for x, side in ((50, LEFT), (320, RIGHT)):
             for i, (label, value) in enumerate(side):
@@ -173,7 +186,7 @@ def test_both_columns_become_tables(tmp_path):
     out = Path(process_pdf(tmp_path / "form.pdf", tmp_path / "out", Settings(llm=False, vision=False, ocr=False, table_llm="off"),
                            Models())["output"])
     pages = (out / "document.md").read_text(encoding="utf-8").split("<!-- page ")[1:]
-    for md, colon in zip(pages, (":", "")):
+    for md, colon in zip(pages, (":", "", ""), strict=True):
         for label, value in LEFT + RIGHT:
             assert f"| {label}{colon} | {value} |" in md, md
             assert md.count(label) == 1, md

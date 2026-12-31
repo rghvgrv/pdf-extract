@@ -324,14 +324,22 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                              + table_to_markdown(t["columns"], t["rows"])
                              + "".join("\n\n" + n for n in t["notes"]), what))
 
+    def boxed(page_no):
+        info = page_info(page_no)
+        return [] if page_no in scanned else boxed_fields(
+            pdf[page_no - 1], wm, info["fills"], info["segs"], covered.get(page_no, []) + figures.get(page_no, []), info["boxes"])
+
     # ruled tables Docling missed (often drawn over a background image)
     for page_no in range(1, len(pdf) + 1):
         page = pdf[page_no - 1]
         page_area = page.rect.get_area()
+        forms = [b for b, _ in boxed(page_no)]
         for comp in page_info(page_no)["ruled"]:
             rb = ruled_box(comp)
             if rb.width < 20 or rb.height < 10 or rb.get_area() > 0.7 * page_area:
                 continue                       # a rule or a page frame, not a table
+            if len(comp[0]) == len(comp[1]) == 2 and any(rb.contains(b) for b in forms):
+                continue                       # a border around a form's boxes: its fields are read below
             if len(comp[1]) == 2 and any(len(v) == 2 and abs(o.x0 - rb.x0) <= 1 and abs(o.x1 - rb.x1) <= 1
                                          and 0 < o.y0 - rb.y1 <= 1.5 * o.height
                                          for h, v in page_info(page_no)["ruled"] for o in [ruled_box((h, v))]):
@@ -358,8 +366,7 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                 page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, []) + figures.get(page_no, []),
                 info["boxes"]):
             place(t, rb, page_no, "a fill-in form's fields", f"the fill-in fields on page {page_no}")
-        for rb, t in [] if page_no in scanned else boxed_fields(
-                page, wm, info["fills"], info["segs"], covered.get(page_no, []) + figures.get(page_no, []), info["boxes"]):
+        for rb, t in boxed(page_no):
             place(t, rb, page_no, "a form's boxed fields", f"the boxed fields on page {page_no}")
         for rb in text_tables(page, wm, page_info(page_no)["fills"], covered.get(page_no, []),
                               figures.get(page_no, [])):
