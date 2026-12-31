@@ -30,7 +30,7 @@ from pdf_extract.llm import LLM_USAGE
 from pdf_extract.signatures import (drawn_signatures, is_signature, render_clip, signature_markdown, visual_lines)
 from pdf_extract.markdown import image_markdown, join_pages, page_markdowns, text_chunks
 from pdf_extract.analysis import analyse
-from pdf_extract.accuracy import accuracy_report
+from pdf_extract.accuracy import accuracy_report, mark_chunks
 from pdf_extract.ai_score import ai_score
 from pdf_extract.rebuild import rebuild_and_compare, text_items
 
@@ -337,9 +337,10 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                                       analysis, f"{markdown}\n\n{properties}", set(scanned), settings, picture_md)
             quality["aiScore"], doubts = ai_score(analysis, pages_md, entries, properties)
             quality["toCheck"] += doubts
-            quality["toCheck"] += [{"what": f"page {s['page']}", "why": why}
+            quality["toCheck"] += [{"what": f"page {s['page']}", "why": why, "pages": [s["page"]]}
                                    for s in scan_report for why in s.get("toCheck", [])]
-            quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it"}
+            quality["toCheck"] += [{"what": f"{e['file']} (page {e['page']})", "why": "a chart, but no data could be read from it",
+                                    "pages": [e["page"]]}
                                    for e in entries if e["status"] == "ok" and not e["chart"]
                                    and e["kind"] in CHART_KINDS | {"chart"}]
             for e, item in zip(entries, pictures):
@@ -347,22 +348,23 @@ def process_pdf(pdf_path, run_dir, settings, models, label="", on_event=None, sh
                 if e["status"] == "ok" and is_table_picture(item) and not any(
                         p["page"] == n and p["bbox"] and overlap_share(p["bbox"], r) >= 0.3 for t in tables for p in t["parts"]):
                     quality["toCheck"].append({"what": f"{e['file']} (page {n})",
-                                               "why": "a table kept as a picture: its rows and columns were not read"})
+                                               "why": "a table kept as a picture: its rows and columns were not read", "pages": [n]})
             if damaged:
                 quality["toCheck"].append({"what": "damaged file", "why": "it had to be repaired to be read" + (
-                    f"; nothing readable on {'page' if len(empty) == 1 else 'pages'} {', '.join(map(str, empty))}" if empty else "")})
+                    f"; nothing readable on {'page' if len(empty) == 1 else 'pages'} {', '.join(map(str, empty))}" if empty else ""), "pages": sorted(pages_md)})
             if scanned:
                 quality["toCheck"].append({"what": f"scanned {'page' if len(scanned) == 1 else 'pages'} {page_range(scanned)}",
                                            "why": "text and tables read by OCR: raised digits lose their place "
-                                                  "(10² is read as 102), check the numbers that matter"})
-            quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'"}
+                                                  "(10² is read as 102), check the numbers that matter", "pages": sorted(scanned)})
+            quality["toCheck"] += [{"what": f"page {n}", "why": f"faint text that could be a watermark, kept: '{text}'", "pages": [n]}
                                    for n, text in wm.doubtful]
             quality["toCheck"] += [{"what": f"chart {i} (page {e['page']})", "why": f"{plural(c['pointsNotRead'], 'point')} "
-                                    "past the end of the numbered axis not in the data"}
+                                    "past the end of the numbered axis not in the data", "chart": i}
                                    for i, (e, c) in enumerate(charts, 1) if c.get("pointsNotRead")]
             quality["toCheck"] += [{"what": f"page {n}", "why": f"{plural(k, 'formula')} kept as plain text: "
-                                    "fractions, powers and indices are not marked"} for n, k in sorted(formulas.items())]
+                                    "fractions, powers and indices are not marked", "pages": [n]} for n, k in sorted(formulas.items())]
             save_json(paths["out"] / "analysis.json", analysis)
+            mark_chunks(paths["out"], quality["toCheck"])
             notes.append(f"text retention {quality['textRetention']}%"
                          + (f", key facts found in text {quality['keyFactsFoundInText']}%"
                             if quality["keyFactsFoundInText"] is not None else "")

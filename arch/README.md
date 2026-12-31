@@ -47,7 +47,7 @@ flowchart LR
 | `pdf_extract/charts.py` | charts read from vector drawings, vision chart JSON as a table |
 | `pdf_extract/signatures.py` | signatures found by their surroundings |
 | `pdf_extract/markdown.py` | document.md |
-| `pdf_extract/analysis.py` | summary and key facts with the text model |
+| `pdf_extract/analysis.py` | type, title, one-sentence summary and key facts with the text model |
 | `pdf_extract/accuracy.py` | self-check: text kept, table confidence, key facts |
 | `pdf_extract/ai_score.py` | AI score: numbers, names and key facts of the models looked up in the PDF, no model asked |
 | `pdf_extract/facts.py, text.py, geometry.py, runlog.py` | PDF metadata and contacts, text helpers, boxes, console output |

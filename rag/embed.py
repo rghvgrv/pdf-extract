@@ -65,5 +65,7 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3:
         for score, c in search(sys.argv[1], sys.argv[2]):
             print(f"\n{score:.3f}  {c['id']}  (page {c['metadata']['pages']})\n{c['text'][:300]}")
+            for why in c["metadata"].get("toCheck", []):
+                print(f"CHECK THE PDF: {why}")
     else:
         sys.exit(__doc__)

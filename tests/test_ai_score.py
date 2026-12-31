@@ -66,10 +66,10 @@ def test_a_column_with_nearly_the_same_name_is_not_the_right_one():
 
 def test_numbers_and_names_in_the_summary():
     summary = "The form is for Asha Rao of Pune. She pays $1,250.00 by 12/28/2026."
-    score, to_check = ai_score({"summary": summary}, {1: FORM}, [])
+    score, to_check = ai_score({"shortSummary": summary}, {1: FORM}, [])
     assert (score["score"], score["checked"], to_check) == (100.0, 4, [])
     # the digits of a wrong amount all stand somewhere, one by one: still wrong
-    score, to_check = ai_score({"summary": "Signed by Victor Lindgren for $1,800.28."}, {1: FORM}, [])
+    score, to_check = ai_score({"shortSummary": "Signed by Victor Lindgren for $1,800.28."}, {1: FORM}, [])
     assert score["summary"]["notConfirmed"] == ["$1,800.28", "Victor Lindgren"] and score["score"] == 0
     assert len(to_check) == 2
     assert claims("The plan has 3 parts. SEM shows it.") == ["SEM"]      # a lone digit proves nothing
@@ -82,7 +82,7 @@ def picture(**k):
 
 def test_picture_text_confirms_a_description_but_never_the_model_itself():
     e = picture(description="A sign of Harbor Point with the number 4711.", ocrText="HARBOR POINT")
-    score, to_check = ai_score({"summary": "It cites case 4711."}, {1: "Text\n\n" + image_markdown(e)}, [e])
+    score, to_check = ai_score({"shortSummary": "It cites case 4711."}, {1: "Text\n\n" + image_markdown(e)}, [e])
     assert score["pictures"] == {"checked": 2, "confirmed": 1, "notConfirmed": ["4711"]}
     assert score["summary"]["notConfirmed"] == ["4711"]                  # only the description says so
     assert to_check[1]["what"] == "images/image_1.png (page 1)"
@@ -93,11 +93,11 @@ def test_picture_text_confirms_a_description_but_never_the_model_itself():
 
 def test_no_ai_output_no_score():
     assert ai_score({}, {1: FORM}, []) == (None, [])
-    assert ai_score({"summary": "It is a form."}, {1: FORM}, [])[0]["score"] is None     # nothing to check in it
+    assert ai_score({"shortSummary": "It is a form."}, {1: FORM}, [])[0]["score"] is None     # nothing to check in it
 
 
 def summary_score(summary, text, entries=(), properties=""):
-    score, _ = ai_score({"summary": summary}, {1: text}, list(entries), properties)
+    score, _ = ai_score({"shortSummary": summary}, {1: text}, list(entries), properties)
     return score["confirmed"], score["checked"]
 
 
@@ -169,7 +169,7 @@ def test_nothing_from_the_vision_model_confirms_the_text_model():
 
 def test_a_description_repeating_the_pdf_leaves_the_pdf_text():
     e = picture(description="Total revenue $1,250", ocrText="chart")
-    score, to_check = ai_score({"summary": "Total revenue $1,250 for Q1."}, {1: "Total revenue $1,250 for Q1.\n\n" + image_markdown(e)}, [e])
+    score, to_check = ai_score({"shortSummary": "Total revenue $1,250 for Q1."}, {1: "Total revenue $1,250 for Q1.\n\n" + image_markdown(e)}, [e])
     assert (score["score"], to_check) == (100.0, [])
 
 
@@ -180,12 +180,13 @@ def test_pdf_properties_have_their_own_labels():
 
 
 def test_many_doubts_about_the_summary_do_not_hide_the_others():
-    analysis = {"summary": " ".join(str(1000 + i) for i in range(25)),
+    analysis = {"shortSummary": " ".join(str(1000 + i) for i in range(25)),
                 "keyFacts": [{"field": "Phone", "value": "999", "foundInText": True}]}
     e = picture(description="Shows code 4711.", ocrText="x")
     score, to_check = ai_score(analysis, {1: "Phone: 111"}, [e])
     assert score["checked"] == 27 and len(to_check) == 12
     assert to_check[10]["what"].startswith("key fact") and to_check[11]["what"].startswith("images/")
+    assert to_check[11]["pages"] == [e["page"]]             # the description is in that page's RAG chunk
 
 
 @pytest.mark.parametrize("expected, answer, right", [

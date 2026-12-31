@@ -10,7 +10,7 @@ import sys
 from pdf_extract.accuracy import in_text
 from pdf_extract.ai_score import claims
 from pdf_extract.text import normalize_text
-from rag.ask import CITATION, MIN_SCORE, NOT_FOUND, ask
+from rag.ask import CITATION, MIN_SCORE, NOT_FOUND, ask, doubts
 from rag.embed import build
 
 QUESTIONS = [       # (question, the right answer), or None: the PDF does not say
@@ -54,7 +54,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")
     build(sys.argv[1])
-    right = {"answered": 0, "refused": 0, "retrieved": 0, "warned": 0}
+    right = {"answered": 0, "refused": 0, "retrieved": 0, "warned": 0, "doubtful": 0, "doubtful_ok": 0}
     for question, expected in QUESTIONS:
         answer, hits, cited, unchecked = ask(sys.argv[1], question)
         ok, refused = grade(question, expected, answer)
@@ -65,10 +65,14 @@ if __name__ == "__main__":
             right["retrieved"] += any(in_text(normalize_text(expected), normalize_text(c["text"])) for _, c in hits)
         warned = not refused and (not cited or bool(unchecked))
         right["warned"] += not ok and warned
+        source = bool(doubts(hits, cited))      # rag/ask.py prints CHECK THE PDF
+        right["doubtful_ok" if ok else "doubtful"] += source
         print(f"{'ok   ' if ok else 'WRONG'} {hits[0][0]:.2f}  {question}\n             {answer[:200]!r}"
-              + ("" if ok else f"  expected: {expected or 'a refusal'}{', flagged as unverified' if warned else ''}"), flush=True)
+              + ("" if ok else f"  expected: {expected or 'a refusal'}{', flagged as unverified' if warned else ''}")
+              + (", from a source to check" if source else ""), flush=True)
     known = sum(e is not None for _, e in QUESTIONS)
     total, wrong = len(QUESTIONS), len(QUESTIONS) - right["answered"] - right["refused"]
     print(f"\nright answers    {right['answered']} / {known}\nright refusals   {right['refused']} / {total - known}  (MIN_SCORE {MIN_SCORE})"
           f"\nanswer retrieved  {right['retrieved']} / {known}"
-          f"\nANSWER SCORE     {(total - wrong) / total * 100:.0f}%  ({wrong} wrong, {right['warned']} of them flagged by the answer check)")
+          f"\nANSWER SCORE     {(total - wrong) / total * 100:.0f}%  ({wrong} wrong, {right['warned']} of them flagged by the answer check)"
+          f"\nCHECK THE PDF    on {right['doubtful']} of the {wrong} wrong answers and {right['doubtful_ok']} of the {total - wrong} right ones")

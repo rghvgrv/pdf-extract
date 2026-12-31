@@ -108,7 +108,7 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 
 | Rule | Decided because | Trade-off accepted |
 |---|---|---|
-| **Every table value is PDF text** | R1: OCR and models change digits; the text layer is exact | Tables on scanned pages fall back to Docling's TableFormer cells |
+| **Every table value is PDF text** | R1: OCR and models change digits; the text layer is exact | Values of tables on scanned pages are OCR text (the grid is ours; Docling's TableFormer cells only when no grid can be built) |
 | **Rules first, LLM only for doubts** (`--table-llm auto`) | Rules are fast, repeatable and testable; in the test PDFs 1 of 53 tables needed a second opinion | Rules are tuned on the test PDFs; new layouts may need new rules |
 | **The LLM answers questions, it never writes values** | A table LLM answer is a few integers (header rows, title rows...) checked against the grid; a wrong answer is rejected | Less help from the model on badly broken grids |
 | **Vector charts read from the drawing before the vision model** | Exact numbers from the axis fit, no model memory needed | Ring-segment donuts, 3D, gradient bars not covered; they fall back to vision |
@@ -136,6 +136,10 @@ Models are one constant each (`TEXT_MODEL`, `VISION_MODEL`); any Ollama model ca
 | **A table found from its lines takes the place of its loose words** | The table was right in `tables/`, but the text still held its cells in the order Docling had read them | - |
 | **A form field's value goes beside its own label** | Docling reads field values after the page's text, so they stood beside another label (`Full name: Employee no: Asha Rao`) | By place on the page: the label on the same line before the value; without one, the value stays where Docling put it |
 | **A damaged file is drawn anew, only when Docling refuses it** | Docling gives up on a cut-off file; most of its pages can still be read. A file Docling does read lost text in a repaired copy | Links and form fields of such a file are lost |
+| **A label over a box is a form field** (`form.boxed_fields`) | Docling reads label and value as separate texts and joined the label of an empty box with the next one ("Blood group Father's name"), so a value could go to the wrong label, with no warning. A border around the whole section was read as a table with the first two labels as its header | Three or more boxes together, one short label right over each, no other words between; other forms stay text |
+| **No long summary, no part summaries** | Nothing used them but one paragraph in the UI, and on long PDFs only about 20 part summaries fitted the final call: later pages were left out silently | Type, title and the one-sentence summary come from the headings and the first pages; key facts still from every page |
+| **The document type is one of a fixed list** | The same PDF was "Research Paper" in one run and "scientific report" in another | A type that is not on the list becomes `other` |
+| **Doubts travel with the chunk** (`accuracy.mark_chunks`) | An answer can be true to its chunk and still wrong, when the chunk was read from a scan, an unsure table, a page with formulas or a picture that was only partly read | Chunks are marked, not left out, by page: an answer from another part of that page is marked too. Only what the extraction itself doubts is marked: of 5 wrong answers in `evaluate_answers.py` none came from a marked chunk |
 | **Default paths next to the script** (`Doc/`, `output/`) | Runs from any folder or machine without editing the code | Use arguments for other locations |
 
 ## Docling only: MinerU removed

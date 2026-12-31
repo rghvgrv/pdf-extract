@@ -184,11 +184,8 @@ def ai_score(analysis, pages_md, entries, properties=""):
         part["confirmed"] += checked - len(problems)
         part["notConfirmed"] += problems
 
-    if analysis.get("summary") or analysis.get("shortSummary"):
-        # a full stop after each part, so that each starts a new sentence
-        text = "\n".join(str(t) for t in [analysis.get("shortSummary"), analysis.get("summary"),
-                                          *(analysis.get("keyPoints") or [])] if t)
-        checked, missing = check_claims(text, markdown)
+    if analysis.get("shortSummary"):
+        checked, missing = check_claims(str(analysis["shortSummary"]), markdown)
         add("summary", checked, missing)
         to_check += [{"what": f"summary: '{c}'", "why": "not found in the PDF's text"} for c in missing[:PER_PART]]
     if analysis.get("keyFacts"):
@@ -207,7 +204,7 @@ def ai_score(analysis, pages_md, entries, properties=""):
             checked, missing = check_claims(e["description"], own_text + "\n" + pages.get(e["page"], ""))
             add("pictures", checked, missing)
             listed += [{"what": f"{e['file']} (page {e['page']})",
-                        "why": f"'{c}' in its description is not in the picture's text or on the page"} for c in missing]
+                        "why": f"'{c}' in its description is not in the picture's text or on the page", "pages": [e["page"]]} for c in missing]
     if not parts:
         return None, []
     checked, right = (sum(p[k] for p in parts.values()) for k in ("checked", "confirmed"))

@@ -1,4 +1,5 @@
 """Accuracy check: text kept per page, table confidence, key facts in the text."""
+import json
 import re
 from collections import Counter
 
@@ -120,18 +121,18 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
         if n in scanned and not (scan and scan.get("ocrLines")) and not entry["words"]:
             reasons.append("scanned page with no measurable OCR text")
         if reasons:
-            to_check.append({"what": f"page {n}", "why": "; ".join(reasons)})
+            to_check.append({"what": f"page {n}", "why": "; ".join(reasons), "pages": [n]})
         pages.append(entry)
 
     for i, t in enumerate(tables, 1):
         if t["confidence"] == "low":
             to_check.append({"what": f"table {i} (page {page_range([t['page'], t['pageEnd']])})",
-                             "why": "; ".join(t["flags"]) or "low confidence"})
+                             "why": "; ".join(t["flags"]) or "low confidence", "table": i})
     for i, (e, c) in enumerate(charts, 1):
         if c["estimated"] or c.get("source") == "vision":
             to_check.append({"what": f"chart {i} (page {e['page']})",
                              "why": "values estimated from the axis (no data labels)" if c["estimated"]
-                             else "values read from the picture by the vision model"})
+                             else "values read from the picture by the vision model", "chart": i})
 
     facts_found = None
     if analysis.get("keyFacts"):
@@ -152,3 +153,20 @@ def accuracy_report(pdf, pages_md, furniture_rects, wm, scan_report, tables, cha
     return {"textRetention": round(kept_all / total_all * 100, 2) if total_all else None,
             "pageCheckRetention": PAGE_CHECK_RETENTION,
             "pages": pages, "keyFactsFoundInText": facts_found, "toCheck": to_check}
+
+
+def mark_chunks(out, to_check):
+    """The doubts about a chunk's page, table or chart go into its metadata (toCheck), for rag/ask.py
+    to show beside an answer. The chunk files are written before the doubts are known."""
+    for path in (out / "text_chunks.jsonl", out / "table_chunks.jsonl"):
+        chunks = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line]
+        for c in chunks:
+            m = c["metadata"]
+            first, _, last = m["pages"].partition("-")
+            pages = set(range(int(first or 0), int(last or first or 0) + 1))
+            why = [d["why"] for d in to_check if pages & set(d.get("pages", ()))
+                   or any(k in d and d[k] == m.get(k + "Number") for k in ("table", "chart"))]
+            if why:
+                m["toCheck"] = why
+        if any("toCheck" in c["metadata"] for c in chunks):
+            path.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chunks), encoding="utf-8")

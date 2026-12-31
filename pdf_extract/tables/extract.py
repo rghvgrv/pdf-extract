@@ -1,6 +1,7 @@
 """Every table of the PDF."""
 import json
 import re
+from collections import Counter
 
 import pymupdf
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, PictureItem, ProvenanceItem, TableItem
@@ -15,7 +16,7 @@ from pdf_extract.figures import is_figure, is_table_picture
 from pdf_extract.checkboxes import check_boxes, page_lines
 from pdf_extract.tables.lines import CONTINUATION_RE, CONTINUED_RE, PAGE_WORDS, _components, page_fills
 from pdf_extract.tables.read import read_table
-from pdf_extract.tables.form import fill_in_fields, read_form
+from pdf_extract.tables.form import boxed_fields, fill_in_fields, read_form
 from pdf_extract.tables.meaning import stacked_number_cells
 from pdf_extract.tables.output import clean_table, docling_table, table_to_markdown
 from pdf_extract.tables.merge import continues_on, may_continue, merge_tables, page_part
@@ -287,7 +288,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
     def place(t, rb, page_no, note, what, source="pdf-text"):
         """t takes the place of Docling's text items inside rb (or of a picture over rb)."""
         nonlocal marker
-        inside, picture = [], None
+        inside, picture, across = [], None, []
+        need = Counter(tokenize(" ".join(c for r in t["rows"] for c in r)))
         for item, _ in walk(doc):
             p, r = item_rect(item, doc)
             if p != page_no or r is None:
@@ -297,6 +299,10 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
             elif not isinstance(item, (PictureItem, TableItem)) and rb.contains(
                     pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)):
                 inside.append(item)
+            elif not isinstance(item, (PictureItem, TableItem)) and r.intersects(rb) and not need - Counter(tokenize(getattr(item, "text", ""))):
+                across.append(item)
+        if not inside and picture is None:      # two columns read as one text: its centre is in neither
+            inside = across[:1]
         sibling = inside[0] if inside else picture
         if sibling is None and source != "pdf-recovered":
             return
@@ -318,14 +324,22 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                              + table_to_markdown(t["columns"], t["rows"])
                              + "".join("\n\n" + n for n in t["notes"]), what))
 
+    def boxed(page_no):
+        info = page_info(page_no)
+        return [] if page_no in scanned else boxed_fields(
+            pdf[page_no - 1], wm, info["fills"], info["segs"], covered.get(page_no, []) + figures.get(page_no, []), info["boxes"])
+
     # ruled tables Docling missed (often drawn over a background image)
     for page_no in range(1, len(pdf) + 1):
         page = pdf[page_no - 1]
         page_area = page.rect.get_area()
+        forms = [b for b, _ in boxed(page_no)]
         for comp in page_info(page_no)["ruled"]:
             rb = ruled_box(comp)
             if rb.width < 20 or rb.height < 10 or rb.get_area() > 0.7 * page_area:
                 continue                       # a rule or a page frame, not a table
+            if len(comp[0]) == len(comp[1]) == 2 and any(rb.contains(b) for b in forms):
+                continue                       # a border around a form's boxes: its fields are read below
             if len(comp[1]) == 2 and any(len(v) == 2 and abs(o.x0 - rb.x0) <= 1 and abs(o.x1 - rb.x1) <= 1
                                          and 0 < o.y0 - rb.y1 <= 1.5 * o.height
                                          for h, v in page_info(page_no)["ruled"] for o in [ruled_box((h, v))]):
@@ -352,6 +366,8 @@ def extract_tables(pdf, doc, docling_items, follows, wm, run, settings=None, sca
                 page, wm, info["fills"], info["segs"]["h"], covered.get(page_no, []) + figures.get(page_no, []),
                 info["boxes"]):
             place(t, rb, page_no, "a fill-in form's fields", f"the fill-in fields on page {page_no}")
+        for rb, t in boxed(page_no):
+            place(t, rb, page_no, "a form's boxed fields", f"the boxed fields on page {page_no}")
         for rb in text_tables(page, wm, page_info(page_no)["fills"], covered.get(page_no, []),
                               figures.get(page_no, [])):
             if any(overlap_share(rb, c) >= 0.3 for c in covered.get(page_no, [])) or \
